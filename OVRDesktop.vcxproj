@@ -18,7 +18,7 @@
   </ItemDefinitionGroup>
   <ItemGroup><ClCompile Include="src\main.cpp"/><ClCompile Include="src\AdministratorInput.cpp"/><ClCompile Include="src\AdministratorInputDiagnostics.cpp"/><ClCompile Include="src\DesktopWindow.cpp"/><ClCompile Include="src\TextInputFocus.cpp"/><ClCompile Include="src\PhysicalInput.cpp"/><ClCompile Include="src\DesktopCapture.cpp"/><ClCompile Include="src\Notifications.cpp"/></ItemGroup>
   <ItemGroup><ClInclude Include="src\AppResources.h"/><ResourceCompile Include="src\AppResources.rc"/><Image Include="resources\OVR_Desktop.ico"/></ItemGroup>
-  <ItemGroup><ClCompile Include="src\IntegrationSetup.cpp"/><ClCompile Include="src\CursorlessCapture.cpp"/></ItemGroup>
+  <ItemGroup><ClCompile Include="src\IntegrationSetup.cpp"/><ClCompile Include="src\CursorlessCapture.cpp"/><ClCompile Include="src\Updater.cpp"/></ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Target Name="PrepareDebugSymbols" BeforeTargets="Link">
     <MakeDir Directories="$(SymbolDir)" />

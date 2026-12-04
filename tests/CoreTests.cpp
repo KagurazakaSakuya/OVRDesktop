@@ -37,6 +37,7 @@ void expectNear(float a,float b,const char* message) { require(std::abs(a-b)<.00
 #include "DualKeyboardTests.h"
 #include "IntegrationSetupTests.h"
 #include "StickScrollTests.h"
+#include "UpdaterTests.h"
 void testGripShortcut() {
     using namespace desktop;
     GripShortcut shortcut;
@@ -597,6 +598,7 @@ int main(int argc,char** argv) {
         require(reloaded.touchMode && !reloaded.stabilization,"mode and filter toggles restored");
         expectNear(reloaded.deadzonePx,14,"radius restored"); require(reloaded.fps==144,"saving input preserves capture preferences");
         std::filesystem::remove(temp);
+        testUpdater();
         std::cout << "PASS: " << checks << " checks (dual grip, runtime shutdown, geometry, both hands, input release, grab stick, jitter, swipe, toolbar, keyboard, settings)\n";
         return 0;
     } catch(const std::exception& error) { std::cerr << "FAIL: " << error.what() << '\n'; return 1; }

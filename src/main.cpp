@@ -21,6 +21,7 @@
 #include "WindowDragTarget.h"
 #include "AdministratorInputDiagnostics.h"
 #include "DesktopWindow.h"
+#include "Updater.h"
 #include "TextInputFocus.h"
 #include "PhysicalInputPriority.h"
 #include "SettingsLocation.h"
@@ -216,9 +217,24 @@ void serviceIntegration(IntegrationSetup& setup,Settings& settings,DesktopWindow
     }
 }
 
-void savePendingPreferences(Settings& settings,DesktopWindow& window,const std::filesystem::path& root,AdministratorInput& administrator,IntegrationSetup& setup) {
+void serviceUpdater(AppUpdater& updater,DesktopWindow& window) {
+    while(auto action=window.takeUpdateAction()) {
+        switch(*action) {
+        case DesktopUpdateAction::Check: updater.checkAsync(false); break;
+        case DesktopUpdateAction::Install: updater.installAsync(); break;
+        }
+    }
+    if(auto changed=updater.takeChanges()) window.setUpdateState(*changed);
+    if(updater.consumeExitRequested()) {
+        running=false;
+        window.shutdownNotifier()();
+    }
+}
+
+void savePendingPreferences(Settings& settings,DesktopWindow& window,const std::filesystem::path& root,AdministratorInput& administrator,IntegrationSetup& setup,AppUpdater& updater) {
     serviceAdministrator(administrator,window);
     serviceIntegration(setup,settings,window,root);
+    serviceUpdater(updater,window);
     if(auto edited=window.takeSettings()) {
         settings=*edited;
         desktop::i18n::setLanguageChoice(settings.languageChoice);
@@ -234,7 +250,7 @@ void saveFinalPreferences(DesktopWindow& window,const std::filesystem::path& roo
         if(!edited->savePanel(applicationSettingsFile(root))) std::cerr << "Cannot save final desktop preferences.\n";
 }
 
-int runOverlay(Settings settings,const std::filesystem::path& root,AdministratorInput& administratorInput,DesktopWindow& window,IntegrationSetup& setup,std::unique_ptr<ShutdownWatch>& startupWatch) {
+int runOverlay(Settings settings,const std::filesystem::path& root,AdministratorInput& administratorInput,DesktopWindow& window,IntegrationSetup& setup,AppUpdater& updater,std::unique_ptr<ShutdownWatch>& startupWatch) {
     PhysicalInput physicalInput;
     MouseExitState exitInput;
     KeyboardExitState exitKeyboard;
@@ -258,8 +274,8 @@ int runOverlay(Settings settings,const std::filesystem::path& root,Administrator
     startupWatch.reset(); // Replace the startup watcher only after input-aware monitoring is armed.
     try {
     Hotkeys hotkeys(settings);
-    Runtime runtime(vr::VRApplication_Overlay,&shutdown,&window,[&](){savePendingPreferences(settings,window,root,administratorInput,setup);});
-    savePendingPreferences(settings,window,root,administratorInput,setup);
+    Runtime runtime(vr::VRApplication_Overlay,&shutdown,&window,[&](){savePendingPreferences(settings,window,root,administratorInput,setup,updater);});
+    savePendingPreferences(settings,window,root,administratorInput,setup,updater);
     settings.headsetRefreshHz=desktop::detectedHeadsetRefreshRate(vr::VRSystem());
     registerApplication(root); // Preserve the user's current SteamVR auto-launch switch.
     checkApplication(vr::VRApplications()->IdentifyApplication(0,ApplicationKey),"Identify running overlay");
@@ -454,6 +470,7 @@ int runOverlay(Settings settings,const std::filesystem::path& root,Administrator
         statusSnapshot=desktopStatusState.sample(vr::VRSystem(),localTime,now);
         serviceAdministrator(administratorInput,window,[&](){resetPointer(); keyboard.releaseModifiers(); keyboard.resetPointer();});
         serviceIntegration(setup,settings,window,root,&notifications);
+        serviceUpdater(updater,window);
         if(!running) break;
         if(auto edited=window.takeSettings()) {
             int oldFps=settings.fps,oldResolution=settings.resolutionHeight; float oldScale=settings.scale;
@@ -778,7 +795,7 @@ int runOverlay(Settings settings,const std::filesystem::path& root,Administrator
     } catch(const std::exception& error) {
         std::cerr << "ERROR: " << error.what() << '\n';
         window.setStatus(DesktopStatus::Error,errorText(error.what()));
-        while(running) { savePendingPreferences(settings,window,root,administratorInput,setup); shutdown.waitForQuit(100); }
+        while(running) { savePendingPreferences(settings,window,root,administratorInput,setup,updater); shutdown.waitForQuit(100); }
         saveFinalPreferences(window,root);
         return 1;
     }
@@ -1097,6 +1114,8 @@ int wmain(int argc,wchar_t** argv) {
             return 0;
         }
         DesktopWindow window(settings,running,mode!=L"--background");
+        AppUpdater updater(root);
+        updater.checkAsync(true);
         IntegrationSetup setup([]() -> std::optional<IntegrationStatus> {
             // The packaged desktop process already has the identity needed to
             // read access on the setup worker; avoid activating a second app.
@@ -1112,7 +1131,7 @@ int wmain(int argc,wchar_t** argv) {
             if(!startupWatch) window.setStatus(DesktopStatus::WaitingSteamVR);
             auto nextRuntimeScan=std::chrono::steady_clock::now();
             while(running && !startupWatch) {
-                savePendingPreferences(settings,window,root,administratorInput,setup);
+                savePendingPreferences(settings,window,root,administratorInput,setup,updater);
                 const auto now=std::chrono::steady_clock::now();
                 if(now>=nextRuntimeScan) {
                     auto processes=steamVrProcesses(runtimePath,false);
@@ -1127,13 +1146,13 @@ int wmain(int argc,wchar_t** argv) {
             if(!running) { saveFinalPreferences(window,root); return 0; }
             window.setStatus(DesktopStatus::Starting);
             if(settings.notifications) notificationFirstRunSetup();
-            savePendingPreferences(settings,window,root,administratorInput,setup);
+            savePendingPreferences(settings,window,root,administratorInput,setup,updater);
             if(!running) { saveFinalPreferences(window,root); return 0; }
-            return runOverlay(settings,root,administratorInput,window,setup,startupWatch);
+            return runOverlay(settings,root,administratorInput,window,setup,updater,startupWatch);
         } catch(const std::exception& error) {
             std::cerr << "ERROR: " << error.what() << '\n';
             window.setStatus(DesktopStatus::Error,errorText(error.what()));
-            while(running) { savePendingPreferences(settings,window,root,administratorInput,setup); Sleep(100); } // Startup watcher still enforces SteamVR shutdown.
+            while(running) { savePendingPreferences(settings,window,root,administratorInput,setup,updater); Sleep(100); } // Startup watcher still enforces SteamVR shutdown.
             saveFinalPreferences(window,root);
             return 1;
         }

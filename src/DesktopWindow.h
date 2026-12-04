@@ -2,12 +2,14 @@
 #include "Settings.h"
 #include "AdministratorInput.h"
 #include "IntegrationSetup.h"
+#include "Updater.h"
 #include <atomic>
 #include <memory>
 #include <functional>
 
 enum class DesktopStatus { Starting, WaitingSteamVR, WaitingHeadset, Ready, Error };
 enum class DesktopIntegrationAction { Probe,StartupEnable,StartupDisable,NotificationsEnable,NotificationsDisable,Restart };
+enum class DesktopUpdateAction { Check, Install };
 
 // A separate message thread keeps this window responsive during VR startup.
 class DesktopWindow {
@@ -23,6 +25,8 @@ public:
     std::optional<bool> takeAdministratorRequest();
     void setIntegrationState(const IntegrationSnapshot& state);
     std::optional<DesktopIntegrationAction> takeIntegrationAction();
+    void setUpdateState(const desktop::updater::Snapshot& state);
+    std::optional<DesktopUpdateAction> takeUpdateAction();
     void show();
     bool valid() const;
     // Safe to retain in a shutdown watcher after the window owner is gone.

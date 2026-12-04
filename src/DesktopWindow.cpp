@@ -20,7 +20,8 @@ constexpr UINT UpdateMessage=WM_APP+71, ShowMessage=WM_APP+72, StopMessage=WM_AP
 constexpr UINT TrayShow=200,TrayExit=201;
 constexpr int HomeButton=100, SettingsButton=101, ExitButton=102, TouchButton=110, StabilizeButton=111;
 constexpr int AdministratorButton=112, LanguageCombo=113;
-constexpr int IntegrationButton=103,StartupButton=114,NotificationsButton=115;
+constexpr int IntegrationButton=103, UpdateButton=104, StartupButton=114, NotificationsButton=115;
+constexpr int UpdateCheckButton=116, UpdateInstallButton=117, UpdateOpenRepoButton=118;
 constexpr int FirstAdjust=120, LastAdjust=129;
 enum PreferenceField : unsigned {
     TouchPreference=1u<<0, StabilizePreference=1u<<1, RadiusPreference=1u<<2,
@@ -85,6 +86,7 @@ struct DesktopWindow::Impl {
     std::atomic<bool> updatePosted{false};
     std::atomic<bool> administratorPending{false};
     std::atomic<bool> integrationPending{false};
+    std::atomic<bool> updateActionPending{false};
     std::mutex mutex;
     Settings settings;
     desktop::Rect source{0,0,1920,1080};
@@ -94,6 +96,8 @@ struct DesktopWindow::Impl {
     AdministratorInputState administratorState=AdministratorInputState::Disabled;
     IntegrationSnapshot integration;
     std::vector<DesktopIntegrationAction> integrationActions;
+    desktop::updater::Snapshot updateState;
+    std::vector<DesktopUpdateAction> updateActions;
     DesktopStatus status=DesktopStatus::Starting;
     std::wstring detail;
     std::thread thread;
@@ -103,12 +107,12 @@ struct DesktopWindow::Impl {
     TrayIcon tray;
     UINT taskbarCreated=RegisterWindowMessageW(L"TaskbarCreated");
     HICON largeIcon=nullptr,smallIcon=nullptr;
-    bool activate=true, settingsPage=false,integrationPage=false;
+    bool activate=true, settingsPage=false,integrationPage=false,updatePage=false;
     int dpi=96;
     desktop::i18n::Language displayedLanguage=desktop::i18n::Language::Count;
     desktop::i18n::Language fontLanguage=desktop::i18n::Language::Count;
     std::array<HFONT,5> fonts{};
-    std::array<HWND,20> buttons{};
+    std::array<HWND,32> buttons{};
     size_t buttonCount=0;
 
     explicit Impl(Settings initial,std::atomic<bool>& active,bool foreground,std::wstring eventName)
@@ -171,7 +175,7 @@ struct DesktopWindow::Impl {
         RECT client{};
         if(!hwnd || IsIconic(hwnd) || !GetClientRect(hwnd,&client) || client.right<=0 || client.bottom<=0) return;
         position(HomeButton,16,111,176,46); position(SettingsButton,16,165,176,46);
-        position(IntegrationButton,16,219,176,46);
+        position(IntegrationButton,16,219,176,46); position(UpdateButton,16,273,176,46);
         const int height=MulDiv(client.bottom,96,dpi);
         position(ExitButton,16,height-70,176,42);
         position(LanguageCombo,644,122,248,270,settingsPage);
@@ -180,6 +184,9 @@ struct DesktopWindow::Impl {
         position(StartupButton,716,142,176,36,integrationPage);
         position(NotificationsButton,716,250,176,36,integrationPage);
         position(AdministratorButton,716,358,176,36,integrationPage);
+        position(UpdateCheckButton,276,272,184,40,updatePage);
+        position(UpdateInstallButton,476,272,204,40,updatePage);
+        position(UpdateOpenRepoButton,696,272,170,40,updatePage);
         for(int i=0;i<10;++i) {
             int row=i/2;
             position(FirstAdjust+i,i%2?850:644,254+row*44+(row>=2?22:0),42,36,settingsPage);
@@ -191,10 +198,11 @@ struct DesktopWindow::Impl {
     void refresh() {
         bool touch=false,stabilize=false; AdministratorInputState administrator; int languageChoice=0;
         IntegrationSnapshot setup;
+        desktop::updater::Snapshot update;
         {
             std::lock_guard<std::mutex> lock(mutex);
             touch=settings.touchMode; stabilize=settings.stabilization; administrator=administratorState; languageChoice=settings.languageChoice;
-            setup=integration;
+            setup=integration; update=updateState;
         }
         // Native controls can synchronously re-enter WM_DRAWITEM when their
         // text or enabled state changes. Never hold the model mutex here.
@@ -206,7 +214,11 @@ struct DesktopWindow::Impl {
             SetWindowTextW(GetDlgItem(window.load(),HomeButton),wt(WText::Home));
             SetWindowTextW(GetDlgItem(window.load(),SettingsButton),wt(WText::Settings));
             SetWindowTextW(GetDlgItem(window.load(),IntegrationButton),wt(WText::Integration));
+            SetWindowTextW(GetDlgItem(window.load(),UpdateButton),wt(WText::Update));
             SetWindowTextW(GetDlgItem(window.load(),ExitButton),wt(WText::Exit));
+            SetWindowTextW(GetDlgItem(window.load(),UpdateCheckButton),wt(WText::UpdateCheckNow));
+            SetWindowTextW(GetDlgItem(window.load(),UpdateInstallButton),wt(WText::UpdateDownloadInstall));
+            SetWindowTextW(GetDlgItem(window.load(),UpdateOpenRepoButton),wt(WText::UpdateOpenGitHub));
             constexpr std::array<IText,5> names{IText::Radius,IText::Smoothing,IText::Resolution,IText::Refresh,IText::RenderScale};
             for(int i=0;i<10;++i) {
                 const auto caption=std::wstring(it(names[size_t(i/2)]))+(i%2?L" +":L" −");
@@ -235,21 +247,68 @@ struct DesktopWindow::Impl {
         const auto administratorButton=GetDlgItem(window.load(),AdministratorButton);
         const bool administratorEnabled=administrator!=AdministratorInputState::Starting && !setup.busy;
         if((IsWindowEnabled(administratorButton)!=FALSE)!=administratorEnabled) EnableWindow(administratorButton,administratorEnabled);
+        EnableWindow(GetDlgItem(window.load(),UpdateCheckButton),!update.busy);
+        EnableWindow(GetDlgItem(window.load(),UpdateInstallButton),!update.busy && update.state==desktop::updater::State::Available);
+        EnableWindow(GetDlgItem(window.load(),UpdateOpenRepoButton),TRUE);
         InvalidateRect(window.load(),nullptr,FALSE);
         for(size_t i=0;i<buttonCount;++i) if(IsWindowVisible(buttons[i])) InvalidateRect(buttons[i],nullptr,FALSE);
     }
     void command(int id,int notification=BN_CLICKED) {
         if(id==int(TrayShow)) { showNow(true); return; }
         if(id==int(TrayExit)) id=ExitButton;
-        if(id==HomeButton || id==SettingsButton || id==IntegrationButton) {
+        if(id==HomeButton || id==SettingsButton || id==IntegrationButton || id==UpdateButton) {
             const bool enteringIntegration=id==IntegrationButton && !integrationPage;
-            settingsPage=id==SettingsButton; integrationPage=id==IntegrationButton;
+            const bool enteringUpdate=id==UpdateButton && !updatePage;
+            settingsPage=id==SettingsButton; integrationPage=id==IntegrationButton; updatePage=id==UpdateButton;
             if(enteringIntegration) {
                 std::lock_guard<std::mutex> lock(mutex);
                 integrationActions.push_back(DesktopIntegrationAction::Probe);
                 integrationPending.store(true,std::memory_order_release);
             }
+            if(enteringUpdate) {
+                std::lock_guard<std::mutex> lock(mutex);
+                if(updateState.state==desktop::updater::State::Idle && !updateState.busy) {
+                    updateActions.push_back(DesktopUpdateAction::Check);
+                    updateState.state=desktop::updater::State::Checking;
+                    updateState.busy=true;
+                    updateActionPending.store(true,std::memory_order_release);
+                }
+            }
             layout(); refresh(); return;
+        }
+        if(id==UpdateCheckButton) {
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                if(updateState.busy) return;
+                updateActions.push_back(DesktopUpdateAction::Check);
+                updateState.state=desktop::updater::State::Checking;
+                updateState.busy=true;
+                updateState.errorMessage.clear();
+                updateActionPending.store(true,std::memory_order_release);
+            }
+            refresh(); return;
+        }
+        if(id==UpdateInstallButton) {
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                if(updateState.busy || updateState.state!=desktop::updater::State::Available) return;
+                updateActions.push_back(DesktopUpdateAction::Install);
+                updateState.state=desktop::updater::State::Downloading;
+                updateState.busy=true;
+                updateState.progressPercent=0;
+                updateState.errorMessage.clear();
+                updateActionPending.store(true,std::memory_order_release);
+            }
+            refresh(); return;
+        }
+        if(id==UpdateOpenRepoButton) {
+            std::wstring url;
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                url=updateState.releaseUrl.empty()?std::wstring(desktop::version::GitHubReleasesUrl):updateState.releaseUrl;
+            }
+            ShellExecuteW(window.load(),L"open",url.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+            return;
         }
         if(id==ExitButton) { running.store(false); DestroyWindow(window.load()); return; }
         if(id==LanguageCombo) {
@@ -319,21 +378,31 @@ struct DesktopWindow::Impl {
         refresh();
     }
     void drawButton(HDC dc,RECT bounds,int id,UINT state) {
-        const bool selected=(id==HomeButton && !settingsPage && !integrationPage) || (id==SettingsButton && settingsPage) || (id==IntegrationButton && integrationPage);
-        bool enabled=false;
+        const bool selected=(id==HomeButton && !settingsPage && !integrationPage && !updatePage) || (id==SettingsButton && settingsPage) ||
+            (id==IntegrationButton && integrationPage) || (id==UpdateButton && updatePage);
+        bool enabled=false,updateAvailable=false;
         { std::lock_guard<std::mutex> lock(mutex);
+          updateAvailable=updateState.state==desktop::updater::State::Available;
           enabled=(id==TouchButton && settings.touchMode) || (id==StabilizeButton && settings.stabilization) ||
               (id==StartupButton && integration.startup.state==IntegrationState::Enabled) ||
               (id==NotificationsButton && integration.notifications.state==IntegrationState::Enabled) ||
-              (id==AdministratorButton && administratorState==AdministratorInputState::Enabled); }
-        fill(dc,bounds,id<=IntegrationButton?Sidebar:Background);
-        COLORREF color=selected?RGB(34,66,80):enabled?RGB(31,69,76):Card;
+              (id==AdministratorButton && administratorState==AdministratorInputState::Enabled) ||
+              (id==UpdateInstallButton && updateAvailable); }
+        const bool onUpdateCard=id==UpdateCheckButton || id==UpdateInstallButton || id==UpdateOpenRepoButton;
+        fill(dc,bounds,id<=UpdateButton?Sidebar:(onUpdateCard?Card:Background));
+        COLORREF color=selected?RGB(34,66,80):enabled?RGB(31,69,76):(onUpdateCard?RGB(38,48,64):Card);
         if(state&ODS_SELECTED) color=RGB(46,99,111);
         rounded(dc,bounds,color,px(10));
         wchar_t caption[256]{}; GetWindowTextW(GetDlgItem(window.load(),id),caption,int(std::size(caption)));
         const wchar_t* text=id>=FirstAdjust && id<=LastAdjust?(id%2?L"+":L"−"):caption;
         RECT inset=bounds; inset.left+=px(12); inset.right-=px(12);
-        label(dc,text,inset,0,state&ODS_DISABLED?Muted:selected||enabled?Accent:Foreground,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+        label(dc,text,inset,0,state&ODS_DISABLED?Muted:selected||enabled?Accent:Foreground,DT_CENTER|DT_VCENTER|DT_SINGLELINE,true);
+        if(id==UpdateButton && updateAvailable) {
+            const int dot=px(8);
+            const int cx=bounds.right-px(18);
+            const int cy=(bounds.top+bounds.bottom)/2;
+            rounded(dc,{cx-dot/2,cy-dot/2,cx+dot/2,cy+dot/2},Accent,dot);
+        }
         if(state&ODS_FOCUS) { InflateRect(&inset,-px(1),-px(7)); DrawFocusRect(dc,&inset); }
     }
     void drawLanguageItem(const DRAWITEMSTRUCT& item) {
@@ -350,10 +419,12 @@ struct DesktopWindow::Impl {
         fill(dc,client,Background); fill(dc,{0,0,px(208),client.bottom},Sidebar);
         fill(dc,{px(207),0,px(208),client.bottom},RGB(41,49,63));
         label(dc,L"OVR Desktop",rect(25,31,170,31),1);
+        label(dc,std::wstring(L"v")+desktop::version::Current,rect(25,62,170,22),0,Muted);
         Settings copy; DesktopStatus currentStatus; std::wstring currentDetail; AdministratorInputState administrator;
         IntegrationState startupState,notificationState;
+        desktop::updater::Snapshot update;
         { std::lock_guard<std::mutex> lock(mutex); copy=settings; currentStatus=status; currentDetail=detail; administrator=administratorState;
-          startupState=integration.startup.state; notificationState=integration.notifications.state; }
+          startupState=integration.startup.state; notificationState=integration.notifications.state; update=updateState; }
         if(settingsPage) {
             label(dc,wt(WText::Settings),rect(248,31,520,49),2);
             label(dc,wt(WText::Language),rect(250,118,370,40),1);
@@ -400,6 +471,62 @@ struct DesktopWindow::Impl {
             case AdministratorInputState::NeedsAuthorization: administratorText=WText::AdminNeeded; break;
             }
             label(dc,wt(administratorText),rect(250,399,640,28),0,administrator==AdministratorInputState::Enabled?Accent:Muted);
+        } else if(updatePage) {
+            label(dc,wt(WText::Update),rect(248,31,640,49),2);
+            rounded(dc,rect(250,108,642,228),Card,px(18));
+            const std::wstring currentLabel=std::wstring(wt(WText::UpdateCurrentVersion))+L": v"+update.currentVersion;
+            std::wstring latestDisplay=update.latestVersion.empty()?L"—":
+                ((update.latestVersion[0]==L'v'||update.latestVersion[0]==L'V')?update.latestVersion:(L"v"+update.latestVersion));
+            const std::wstring latestLabel=std::wstring(wt(WText::UpdateLatestVersion))+L": "+latestDisplay;
+            label(dc,currentLabel,rect(276,128,290,30),1,Foreground,DT_LEFT|DT_SINGLELINE|DT_VCENTER,true);
+            label(dc,latestLabel,rect(576,128,290,30),1,
+                update.state==desktop::updater::State::Available?Accent:Foreground,DT_LEFT|DT_SINGLELINE|DT_VCENTER,true);
+            const std::wstring repoLine=std::wstring(L"GitHub: ")+desktop::version::GitHubOwner+L"/"+desktop::version::GitHubRepo;
+            label(dc,repoLine,rect(276,162,590,24),0,Muted);
+
+            std::wstring statusLine;
+            COLORREF statusColor=Muted;
+            switch(update.state) {
+            case desktop::updater::State::Idle:
+                statusLine=wt(WText::UpdateIdle); break;
+            case desktop::updater::State::Checking:
+                statusLine=wt(WText::UpdateChecking); statusColor=Accent; break;
+            case desktop::updater::State::UpToDate:
+                statusLine=wt(WText::UpdateUpToDate); statusColor=RGB(116,223,181); break;
+            case desktop::updater::State::Available:
+                statusLine=wt(WText::UpdateAvailable); statusColor=Accent; break;
+            case desktop::updater::State::Downloading: {
+                wchar_t buf[128]{};
+                if(update.bytesTotal>0) {
+                    swprintf_s(buf,L"%s %d%% (%.1f / %.1f MB)",wt(WText::UpdateDownloading),update.progressPercent,
+                        double(update.bytesDownloaded)/(1024.0*1024.0),double(update.bytesTotal)/(1024.0*1024.0));
+                } else {
+                    swprintf_s(buf,L"%s %.1f MB",wt(WText::UpdateDownloading),double(update.bytesDownloaded)/(1024.0*1024.0));
+                }
+                statusLine=buf; statusColor=Accent; break;
+            }
+            case desktop::updater::State::Applying:
+                statusLine=wt(WText::UpdateApplying); statusColor=Accent; break;
+            case desktop::updater::State::Error:
+                statusLine=wt(WText::UpdateFailed);
+                if(!update.errorMessage.empty()) statusLine+=L" "+update.errorMessage;
+                statusColor=RGB(245,154,132); break;
+            }
+            label(dc,statusLine,rect(276,196,590,34),0,statusColor,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
+            if(update.state==desktop::updater::State::Downloading || update.state==desktop::updater::State::Applying) {
+                rounded(dc,rect(276,240,590,12),RGB(41,52,68),px(6));
+                const int pct=std::clamp(update.progressPercent,0,100);
+                const int fillWidth=std::max(pct>0?12:0,590*pct/100);
+                if(fillWidth>0) rounded(dc,rect(276,240,fillWidth,12),Accent,px(6));
+            }
+            rounded(dc,rect(250,356,642,250),Card,px(18));
+            std::wstring notesHeading=wt(WText::UpdateReleaseNotes);
+            if(!update.releaseTitle.empty()) notesHeading+=L" · "+update.releaseTitle;
+            label(dc,notesHeading,rect(276,372,590,30),1,Foreground,DT_LEFT|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
+            fill(dc,rect(276,408,590,1),RGB(41,52,68));
+            const bool hasNotes=!update.releaseNotes.empty();
+            label(dc,hasNotes?std::wstring_view(update.releaseNotes):std::wstring_view(wt(WText::UpdateNoNotes)),
+                rect(276,422,590,168),0,hasNotes?Foreground:Muted,DT_LEFT|DT_WORDBREAK|DT_END_ELLIPSIS);
         } else {
             label(dc,wt(WText::Home),rect(248,31,520,49),2);
             const bool ready=currentStatus==DesktopStatus::Ready;
@@ -602,10 +729,11 @@ struct DesktopWindow::Impl {
         loadIcons();
         const BOOL dark=TRUE; DwmSetWindowAttribute(hwnd,20,&dark,sizeof(dark));
         // refresh() supplies localized captions once before the parent is shown.
-        button(HomeButton,L""); button(SettingsButton,L""); button(ExitButton,L""); button(IntegrationButton,L"");
+        button(HomeButton,L""); button(SettingsButton,L""); button(ExitButton,L""); button(IntegrationButton,L""); button(UpdateButton,L"");
         button(TouchButton,L""); button(StabilizeButton,L"");
         button(AdministratorButton,L"");
         button(StartupButton,L""); button(NotificationsButton,L"");
+        button(UpdateCheckButton,L""); button(UpdateInstallButton,L""); button(UpdateOpenRepoButton,L"");
         auto combo=CreateWindowExW(0,L"COMBOBOX",L"",WS_CHILD|WS_TABSTOP|CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_VSCROLL,
             0,0,0,0,hwnd,reinterpret_cast<HMENU>(INT_PTR(LanguageCombo)),wc.hInstance,nullptr);
         if(!combo) { DestroyWindow(hwnd); ready.set_value(false); for(auto font:fonts) if(font) DeleteObject(font); return; }
@@ -701,6 +829,22 @@ std::optional<DesktopIntegrationAction> DesktopWindow::takeIntegrationAction() {
     impl_->integrationPending.store(!impl_->integrationActions.empty(),std::memory_order_release);
     return action;
 }
+void DesktopWindow::setUpdateState(const desktop::updater::Snapshot& state) {
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        if(!impl_->updateActions.empty()) return;
+        impl_->updateState=state;
+    }
+    impl_->post();
+}
+std::optional<DesktopUpdateAction> DesktopWindow::takeUpdateAction() {
+    if(!impl_->updateActionPending.load(std::memory_order_acquire)) return {};
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    if(impl_->updateActions.empty()) return {};
+    const auto action=impl_->updateActions.front(); impl_->updateActions.erase(impl_->updateActions.begin());
+    impl_->updateActionPending.store(!impl_->updateActions.empty(),std::memory_order_release);
+    return action;
+}
 bool DesktopWindow::valid() const { return impl_->window.load()!=nullptr; }
 std::function<void()> DesktopWindow::shutdownNotifier() const {
     return [signal=impl_->stopSignal]() { signal->request(); };
@@ -782,6 +926,33 @@ int desktopWindowSelfTest(const std::filesystem::path& outputDir) {
     setupState.startup.state=IntegrationState::Enabled; setupState.notifications.state=IntegrationState::NeedsAuthorization;
     window.setIntegrationState(setupState); SendMessageW(hwnd,UpdateMessage,0,0);
     save(L"desktop-integration.bmp");
+    SendMessageW(hwnd,WM_COMMAND,UpdateButton,0);
+    if(window.takeUpdateAction()!=DesktopUpdateAction::Check || !IsWindowVisible(GetDlgItem(hwnd,UpdateCheckButton)))
+        throw std::runtime_error("Opening Updates page did not trigger initial GitHub check");
+    desktop::updater::Snapshot updateFixture;
+    updateFixture.state=desktop::updater::State::Available;
+    updateFixture.latestVersion=L"v1.1.0";
+    updateFixture.releaseTitle=L"OVR Desktop v1.1.0";
+    updateFixture.releaseNotes=L"- Fix Pico 4 Ultra overlay transparency\r\n- Add GitHub OTA auto-update";
+    updateFixture.assetName=L"OVRDesktop-win64.zip";
+    window.setUpdateState(updateFixture); SendMessageW(hwnd,UpdateMessage,0,0);
+    if(!IsWindowEnabled(GetDlgItem(hwnd,UpdateInstallButton)))
+        throw std::runtime_error("Available update did not enable Download & update button");
+    save(L"desktop-update-available.bmp");
+    SendMessageW(hwnd,WM_COMMAND,UpdateInstallButton,0);
+    if(window.takeUpdateAction()!=DesktopUpdateAction::Install)
+        throw std::runtime_error("Clicking Download & update did not queue update install");
+    updateFixture.state=desktop::updater::State::Downloading;
+    updateFixture.busy=true; updateFixture.progressPercent=62; updateFixture.bytesDownloaded=1600000; updateFixture.bytesTotal=2580000;
+    window.setUpdateState(updateFixture); SendMessageW(hwnd,UpdateMessage,0,0);
+    if(IsWindowEnabled(GetDlgItem(hwnd,UpdateCheckButton)) || IsWindowEnabled(GetDlgItem(hwnd,UpdateInstallButton)))
+        throw std::runtime_error("Downloading update left update action buttons enabled");
+    save(L"desktop-update-downloading.bmp");
+    updateFixture.state=desktop::updater::State::UpToDate; updateFixture.busy=false;
+    window.setUpdateState(updateFixture); SendMessageW(hwnd,UpdateMessage,0,0);
+    SendMessageW(hwnd,WM_COMMAND,IntegrationButton,0);
+    (void)window.takeIntegrationAction();
+    window.setIntegrationState(setupState); SendMessageW(hwnd,UpdateMessage,0,0);
     SendMessageW(hwnd,WM_COMMAND,StartupButton,0);
     if(window.takeIntegrationAction()!=DesktopIntegrationAction::StartupDisable) throw std::runtime_error("Startup toggle did not queue the in-app operation");
     SendMessageW(hwnd,WM_COMMAND,NotificationsButton,0);

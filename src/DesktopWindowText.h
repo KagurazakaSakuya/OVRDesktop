@@ -5,7 +5,9 @@ namespace desktop::windowtext {
 enum class Text { Home, Settings, Exit, Ready, Starting, WaitingSteamVR, WaitingHeadset, Error,
     Gesture, GestureDetail, Saved, Controls, Picture, SteamVR, Background, Touch,
     AdminAccess, AdminHelp, AdminDisabled, AdminStarting, AdminEnabled, AdminNeeded, Authorize, Disable, Language, Automatic, ShowWindow,
-    Integration, Startup, Notifications, Restart, Processing, EnabledState, DisabledState, RestartNeeded, Unavailable, SetupFailed, Count };
+    Integration, Startup, Notifications, Restart, Processing, EnabledState, DisabledState, RestartNeeded, Unavailable, SetupFailed,
+    Update, UpdateCurrentVersion, UpdateLatestVersion, UpdateCheckNow, UpdateDownloadInstall, UpdateOpenGitHub,
+    UpdateIdle, UpdateChecking, UpdateUpToDate, UpdateAvailable, UpdateDownloading, UpdateApplying, UpdateFailed, UpdateReleaseNotes, UpdateNoNotes, Count };
 inline constexpr std::array<std::array<const wchar_t*,size_t(Text::Integration)>,size_t(i18n::Language::Count)> BaseStrings{{
     {{L"Home",L"Settings",L"Exit",L"Ready",L"Starting…",L"Waiting for SteamVR",L"Connect your headset",L"Unable to start",L"Double-press both grip buttons together",L"Show or hide your desktop in VR.",L"Changes are saved automatically",L"POINTER",L"DISPLAY",L"SteamVR desktop overlay",L"Closing this window keeps your VR desktop running.",L"Touch mode",L"Administrator window access",L"Authorize only if you need to control administrator windows.",L"Off by default",L"Waiting for Windows authorization…",L"Authorized",L"Authorization needed or canceled",L"Authorize",L"Disable",L"Language",L"Automatic (system)",L"Show window"}},
     {{L"主页",L"设置",L"退出软件",L"已准备就绪",L"正在启动…",L"等待 SteamVR 启动",L"请连接头显",L"暂时无法启动",L"两只手柄同时双击握持键呼出桌面",L"再次双击，即可隐藏桌面。",L"修改后自动保存",L"指针操作",L"显示画质",L"SteamVR 桌面叠加层",L"关闭此窗口后，VR 桌面仍会继续运行。",L"触摸模式",L"管理员窗口操作",L"需要操作管理员窗口时，再点击授权。",L"默认关闭",L"正在等待 Windows 授权…",L"已授权",L"需要授权或授权已取消",L"授权启用",L"关闭",L"语言",L"自动检测系统语言",L"显示窗口"}},
@@ -26,11 +28,22 @@ inline constexpr std::array<std::array<const wchar_t*,10>,size_t(i18n::Language:
     {{L"Démarrage et accès",L"Démarrer avec SteamVR",L"Notifications Windows",L"Redémarrer",L"Traitement…",L"Activé",L"Désactivé",L"Redémarrage nécessaire",L"Indisponible sur ce système",L"Configuration échouée"}},
     {{L"Inicio y permisos",L"Iniciar con SteamVR",L"Notificaciones de Windows",L"Reiniciar",L"Procesando…",L"Activado",L"Desactivado",L"Reinicia para aplicar",L"No disponible en este sistema",L"La configuración falló"}},
 }};
+inline constexpr std::array<std::array<const wchar_t*,15>,size_t(i18n::Language::Count)> UpdateStrings{{
+    {{L"Updates",L"Current version",L"Latest GitHub release",L"Check for updates",L"Download & update",L"GitHub Releases",L"Check GitHub for the latest release.",L"Checking GitHub for updates…",L"You are using the latest version.",L"A new version is available.",L"Downloading update…",L"Installing update and restarting…",L"Update check failed.",L"Release notes",L"No release notes provided."}},
+    {{L"软件更新",L"当前版本",L"GitHub 最新版本",L"检查更新",L"下载并自动更新",L"查看 GitHub 发布页",L"点击检查 GitHub 上的最新版本。",L"正在从 GitHub 检查更新…",L"当前已是最新版本。",L"发现新版本，可立即自动更新。",L"正在下载更新包…",L"正在安装更新并重启软件…",L"检查更新失败。",L"更新日志",L"此版本暂无更新说明。"}},
+    {{L"軟體更新",L"目前版本",L"GitHub 最新版本",L"檢查更新",L"下載並自動更新",L"開啟 GitHub 發布頁",L"點擊檢查 GitHub 上的最新版本。",L"正在從 GitHub 檢查更新…",L"目前已是最新版本。",L"發現新版本，可立即自動更新。",L"正在下載更新套件…",L"正在安裝更新並重新啟動…",L"檢查更新失敗。",L"更新日誌",L"此版本暫無更新說明。"}},
+    {{L"アップデート",L"現在のバージョン",L"GitHub 最新リリース",L"更新を確認",L"ダウンロードして更新",L"GitHub リリースを開く",L"GitHub から最新バージョンを確認します。",L"GitHub で更新を確認中…",L"最新バージョンを使用しています。",L"新しいバージョンが利用可能です。",L"更新をダウンロード中…",L"更新を適用して再起動中…",L"更新の確認に失敗しました。",L"リリースノート",L"リリースノートはありません。"}},
+    {{L"업데이트",L"현재 버전",L"GitHub 최신 버전",L"업데이트 확인",L"다운로드 및 자동 업데이트",L"GitHub 릴리스 열기",L"GitHub에서 최신 버전을 확인하세요.",L"GitHub에서 업데이트 확인 중…",L"최신 버전을 사용 중입니다.",L"새 버전을 사용할 수 있습니다.",L"업데이트 다운로드 중…",L"업데이트 설치 및 재시작 중…",L"업데이트 확인에 실패했습니다.",L"릴리스 노트",L"릴리스 노트가 없습니다."}},
+    {{L"Updates",L"Aktuelle Version",L"Neueste GitHub-Version",L"Nach Updates suchen",L"Herunterladen & aktualisieren",L"GitHub-Releases öffnen",L"Auf GitHub nach der neuesten Version suchen.",L"Suche auf GitHub nach Updates…",L"Sie verwenden bereits die neueste Version.",L"Eine neue Version ist verfügbar.",L"Update wird heruntergeladen…",L"Update wird installiert und neu gestartet…",L"Update-Prüfung fehlgeschlagen.",L"Versionshinweise",L"Keine Versionshinweise vorhanden."}},
+    {{L"Mises à jour",L"Version actuelle",L"Dernière version GitHub",L"Vérifier les mises à jour",L"Télécharger et mettre à jour",L"Ouvrir GitHub Releases",L"Vérifiez la dernière version sur GitHub.",L"Recherche de mises à jour sur GitHub…",L"Vous utilisez déjà la dernière version.",L"Une nouvelle version est disponible.",L"Téléchargement de la mise à jour…",L"Installation et redémarrage…",L"Échec de la vérification.",L"Notes de version",L"Aucune note de version disponible."}},
+    {{L"Actualizaciones",L"Versión actual",L"Última versión en GitHub",L"Buscar actualizaciones",L"Descargar y actualizar",L"Abrir GitHub Releases",L"Comprueba la última versión en GitHub.",L"Buscando actualizaciones en GitHub…",L"Ya estás usando la última versión.",L"Hay una nueva versión disponible.",L"Descargando actualización…",L"Instalando actualización y reiniciando…",L"Error al comprobar actualizaciones.",L"Notas de la versión",L"Sin notas de versión."}},
+}};
 inline constexpr auto Strings=[] {
     std::array<std::array<const wchar_t*,size_t(Text::Count)>,size_t(i18n::Language::Count)> result{};
     for(size_t language=0;language<result.size();++language) {
         for(size_t text=0;text<BaseStrings[language].size();++text) result[language][text]=BaseStrings[language][text];
         for(size_t text=0;text<IntegrationStrings[language].size();++text) result[language][BaseStrings[language].size()+text]=IntegrationStrings[language][text];
+        for(size_t text=0;text<UpdateStrings[language].size();++text) result[language][BaseStrings[language].size()+IntegrationStrings[language].size()+text]=UpdateStrings[language][text];
     }
     return result;
 }();
