@@ -1,0 +1,132 @@
+{
+  "app_key": "local.ovrdesktop",
+  "controller_type": "oculus_touch",
+  "description": "Double-squeeze BOTH grips together to show/hide; hold one grip to move screen; symmetric controls",
+  "name": "OVRDesktop - oculus_touch - Dual Grip",
+  "bindings": {
+    "/actions/global": {
+      "sources": [
+        {
+          "path": "/user/hand/left/input/grip",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/global/in/grip"
+            }
+          },
+          "parameters": {
+            "click_activate_threshold": "0.7",
+            "click_deactivate_threshold": "0.5"
+          }
+        },
+        {
+          "path": "/user/hand/right/input/grip",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/global/in/grip"
+            }
+          },
+          "parameters": {
+            "click_activate_threshold": "0.7",
+            "click_deactivate_threshold": "0.5"
+          }
+        }
+      ]
+    },
+    "/actions/desktop": {
+      "poses": [
+        {
+          "path": "/user/hand/left/pose/tip",
+          "output": "/actions/desktop/in/pose"
+        },
+        {
+          "path": "/user/hand/right/pose/tip",
+          "output": "/actions/desktop/in/pose"
+        }
+      ],
+      "sources": [
+        {
+          "path": "/user/hand/left/input/trigger",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/desktop/in/left_click"
+            }
+          },
+          "parameters": {
+            "click_activate_threshold": "0.65",
+            "click_deactivate_threshold": "0.5"
+          }
+        },
+        {
+          "path": "/user/hand/left/input/x",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/desktop/in/right_click"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/left/input/joystick",
+          "mode": "joystick",
+          "inputs": {
+            "position": {
+              "output": "/actions/desktop/in/scroll"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/left/input/y",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/desktop/in/touch_mode"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/right/input/trigger",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/desktop/in/left_click"
+            }
+          },
+          "parameters": {
+            "click_activate_threshold": "0.65",
+            "click_deactivate_threshold": "0.5"
+          }
+        },
+        {
+          "path": "/user/hand/right/input/a",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/desktop/in/right_click"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/right/input/joystick",
+          "mode": "joystick",
+          "inputs": {
+            "position": {
+              "output": "/actions/desktop/in/scroll"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/right/input/b",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/desktop/in/touch_mode"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,175 @@
+{
+  "action_manifest_version": 0,
+  "default_bindings": [
+    {
+      "controller_type": "oculus_touch",
+      "binding_url": "bindings/oculus_touch.json"
+    },
+    {
+      "controller_type": "knuckles",
+      "binding_url": "bindings/knuckles.json"
+    },
+    {
+      "controller_type": "vive_controller",
+      "binding_url": "bindings/vive_controller.json"
+    }
+  ],
+  "actions": [
+    {
+      "name": "/actions/global/in/grip",
+      "type": "boolean",
+      "requirement": "suggested"
+    },
+    {
+      "name": "/actions/desktop/in/pose",
+      "type": "pose",
+      "requirement": "mandatory"
+    },
+    {
+      "name": "/actions/desktop/in/left_click",
+      "type": "boolean",
+      "requirement": "mandatory"
+    },
+    {
+      "name": "/actions/desktop/in/right_click",
+      "type": "boolean",
+      "requirement": "suggested"
+    },
+    {
+      "name": "/actions/desktop/in/scroll",
+      "type": "vector2",
+      "requirement": "suggested"
+    },
+    {
+      "name": "/actions/desktop/in/recenter",
+      "type": "boolean",
+      "requirement": "optional"
+    },
+    {
+      "name": "/actions/desktop/in/touch_mode",
+      "type": "boolean",
+      "requirement": "optional"
+    },
+    {
+      "name": "/actions/desktop/in/keyboard",
+      "type": "boolean",
+      "requirement": "optional"
+    }
+  ],
+  "action_sets": [
+    {
+      "name": "/actions/global",
+      "usage": "leftright"
+    },
+    {
+      "name": "/actions/desktop",
+      "usage": "leftright"
+    }
+  ],
+  "localization": [
+    {
+      "language_tag": "en_us",
+      "/actions/global": "Global shortcuts",
+      "/actions/desktop": "Desktop interaction",
+      "/actions/global/in/grip": "Grip: both double-squeeze to toggle; single hold to move screen",
+      "/actions/desktop/in/pose": "Pointer aim pose",
+      "/actions/desktop/in/left_click": "Left mouse button",
+      "/actions/desktop/in/right_click": "Right mouse button",
+      "/actions/desktop/in/scroll": "Scroll / Grab: resize (X), distance (Y)",
+      "/actions/desktop/in/recenter": "Recenter using headset tilt",
+      "/actions/desktop/in/touch_mode": "Switch mouse / touch scroll",
+      "/actions/desktop/in/keyboard": "Show VR keyboard"
+    },
+    {
+      "language_tag": "zh_cn",
+      "/actions/global": "全局快捷键",
+      "/actions/desktop": "桌面操作",
+      "/actions/global/in/grip": "握持键：双手同时双击显隐；单手长按移动屏幕",
+      "/actions/desktop/in/pose": "鼠标射线姿态",
+      "/actions/desktop/in/left_click": "鼠标左键",
+      "/actions/desktop/in/right_click": "鼠标右键",
+      "/actions/desktop/in/scroll": "滚动 / 抓取时：左右大小、上下远近",
+      "/actions/desktop/in/recenter": "按当前头部倾斜重新定位",
+      "/actions/desktop/in/touch_mode": "切换鼠标 / 触摸滚动",
+      "/actions/desktop/in/keyboard": "呼出 VR 键盘"
+    },
+    {
+      "language_tag": "zh_tw",
+      "/actions/global": "全域快捷鍵",
+      "/actions/desktop": "桌面操作",
+      "/actions/global/in/grip": "握持鍵：雙手同時雙擊顯示或隱藏；單手長按移動螢幕",
+      "/actions/desktop/in/pose": "滑鼠射線姿態",
+      "/actions/desktop/in/left_click": "滑鼠左鍵",
+      "/actions/desktop/in/right_click": "滑鼠右鍵",
+      "/actions/desktop/in/scroll": "捲動 / 抓取時：左右調整大小、上下調整距離",
+      "/actions/desktop/in/recenter": "依目前頭部傾斜重新定位",
+      "/actions/desktop/in/touch_mode": "切換滑鼠 / 觸控捲動",
+      "/actions/desktop/in/keyboard": "顯示 VR 鍵盤"
+    },
+    {
+      "language_tag": "ja_jp",
+      "/actions/global": "共通ショートカット",
+      "/actions/desktop": "デスクトップ操作",
+      "/actions/global/in/grip": "グリップ：両手でダブルクリックして表示切替、片手で長押しして移動",
+      "/actions/desktop/in/pose": "ポインターの照準姿勢",
+      "/actions/desktop/in/left_click": "マウス左ボタン",
+      "/actions/desktop/in/right_click": "マウス右ボタン",
+      "/actions/desktop/in/scroll": "スクロール / 掴み中：Xでサイズ、Yで距離",
+      "/actions/desktop/in/recenter": "頭の傾きに合わせて位置をリセット",
+      "/actions/desktop/in/touch_mode": "マウス / タッチスクロール切替",
+      "/actions/desktop/in/keyboard": "VR キーボードを表示"
+    },
+    {
+      "language_tag": "ko_kr",
+      "/actions/global": "전역 단축키",
+      "/actions/desktop": "데스크톱 조작",
+      "/actions/global/in/grip": "그립: 양손 동시 두 번 누르기로 표시 전환, 한 손 길게 눌러 이동",
+      "/actions/desktop/in/pose": "포인터 조준 자세",
+      "/actions/desktop/in/left_click": "마우스 왼쪽 버튼",
+      "/actions/desktop/in/right_click": "마우스 오른쪽 버튼",
+      "/actions/desktop/in/scroll": "스크롤 / 잡는 중: X 크기, Y 거리",
+      "/actions/desktop/in/recenter": "머리 기울기에 맞춰 위치 초기화",
+      "/actions/desktop/in/touch_mode": "마우스 / 터치 스크롤 전환",
+      "/actions/desktop/in/keyboard": "VR 키보드 표시"
+    },
+    {
+      "language_tag": "de_de",
+      "/actions/global": "Globale Kürzel",
+      "/actions/desktop": "Desktop-Steuerung",
+      "/actions/global/in/grip": "Griff: beide doppelt drücken zum Ein-/Ausblenden; einzeln halten zum Verschieben",
+      "/actions/desktop/in/pose": "Zeiger-Ausrichtung",
+      "/actions/desktop/in/left_click": "Linke Maustaste",
+      "/actions/desktop/in/right_click": "Rechte Maustaste",
+      "/actions/desktop/in/scroll": "Scrollen / Beim Greifen: Größe (X), Abstand (Y)",
+      "/actions/desktop/in/recenter": "An Kopfneigung ausrichten",
+      "/actions/desktop/in/touch_mode": "Maus / Touch-Scrollen wechseln",
+      "/actions/desktop/in/keyboard": "VR-Tastatur anzeigen"
+    },
+    {
+      "language_tag": "fr_fr",
+      "/actions/global": "Raccourcis globaux",
+      "/actions/desktop": "Interaction avec le bureau",
+      "/actions/global/in/grip": "Prise : double pression des deux mains pour afficher/masquer ; maintien d’une main pour déplacer",
+      "/actions/desktop/in/pose": "Orientation du pointeur",
+      "/actions/desktop/in/left_click": "Bouton gauche de la souris",
+      "/actions/desktop/in/right_click": "Bouton droit de la souris",
+      "/actions/desktop/in/scroll": "Défilement / Saisie : taille (X), distance (Y)",
+      "/actions/desktop/in/recenter": "Recentrer selon l’inclinaison de la tête",
+      "/actions/desktop/in/touch_mode": "Basculer souris / défilement tactile",
+      "/actions/desktop/in/keyboard": "Afficher le clavier VR"
+    },
+    {
+      "language_tag": "es_es",
+      "/actions/global": "Atajos globales",
+      "/actions/desktop": "Interacción con el escritorio",
+      "/actions/global/in/grip": "Agarre: doble pulsación con ambas manos para mostrar/ocultar; mantener una para mover",
+      "/actions/desktop/in/pose": "Orientación del puntero",
+      "/actions/desktop/in/left_click": "Botón izquierdo del ratón",
+      "/actions/desktop/in/right_click": "Botón derecho del ratón",
+      "/actions/desktop/in/scroll": "Desplazar / Al agarrar: tamaño (X), distancia (Y)",
+      "/actions/desktop/in/recenter": "Recentrar según la inclinación de la cabeza",
+      "/actions/desktop/in/touch_mode": "Cambiar ratón / desplazamiento táctil",
+      "/actions/desktop/in/keyboard": "Mostrar teclado VR"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+Source: https://github.com/ValveSoftware/openvr
+Commit: 0924064316de3effbcd1acf1e309182a2deb1c05
+Files: headers/openvr.h, lib/win64/openvr_api.lib, bin/win64/openvr_api.dll, LICENSE
+Downloaded: 2026-10-03
+

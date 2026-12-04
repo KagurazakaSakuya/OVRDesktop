@@ -1,0 +1,3 @@
+#include "AppResources.h"
+
+IDI_OVRDESKTOP ICON "OVR_Desktop.ico"

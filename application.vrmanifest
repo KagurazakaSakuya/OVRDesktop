@@ -1,0 +1,47 @@
+{
+  "source": "builtin",
+  "applications": [
+    {
+      "app_key": "local.ovrdesktop",
+      "launch_type": "binary",
+      "binary_path_windows": "OVRDesktop.exe",
+      "arguments": "--background",
+      "is_dashboard_overlay": true,
+      "action_manifest_path": "assets/actions.json",
+      "strings": {
+        "en_us": {
+          "name": "OVR Desktop",
+          "description": "Desktop overlay with native mouse input and full screen rotation"
+        },
+        "zh_cn": {
+          "name": "OVR Desktop",
+          "description": "真实鼠标输入与自由旋转桌面"
+        },
+        "zh_tw": {
+          "name": "OVR Desktop",
+          "description": "真實滑鼠輸入與自由旋轉桌面"
+        },
+        "ja_jp": {
+          "name": "OVR Desktop",
+          "description": "実際のマウス入力と自由に回転できるデスクトップ"
+        },
+        "ko_kr": {
+          "name": "OVR Desktop",
+          "description": "실제 마우스 입력과 자유로운 데스크톱 회전"
+        },
+        "de_de": {
+          "name": "OVR Desktop",
+          "description": "Desktop-Overlay mit echter Mauseingabe und frei drehbarem Bildschirm"
+        },
+        "fr_fr": {
+          "name": "OVR Desktop",
+          "description": "Bureau VR avec saisie souris native et rotation libre"
+        },
+        "es_es": {
+          "name": "OVR Desktop",
+          "description": "Escritorio VR con entrada de ratón nativa y rotación libre"
+        }
+      }
+    }
+  ]
+}

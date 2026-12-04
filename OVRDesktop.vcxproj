@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|x64"><Configuration>Debug</Configuration><Platform>x64</Platform></ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals"><ProjectGuid>{4A4743F3-F1D8-45B0-A01E-7BA78B746DFC}</ProjectGuid><WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion></PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration"><ConfigurationType>Application</ConfigurationType><PlatformToolset>v143</PlatformToolset><CharacterSet>Unicode</CharacterSet></PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup><OutDir>$(ProjectDir)build\$(Configuration)\</OutDir><IntDir>$(ProjectDir)build\obj\$(Configuration)\</IntDir><SymbolDir>$(ProjectDir)build\symbols\$(Configuration)\</SymbolDir><TargetName>OVRDesktop</TargetName></PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Release'"><LinkIncremental>false</LinkIncremental></PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile><WarningLevel>Level4</WarningLevel><TreatWarningAsError>true</TreatWarningAsError><LanguageStandard>stdcpp17</LanguageStandard><ConformanceMode>true</ConformanceMode><AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions><PreprocessorDefinitions>UNICODE;_UNICODE;NOMINMAX;WIN32_LEAN_AND_MEAN;%(PreprocessorDefinitions)</PreprocessorDefinitions><AdditionalIncludeDirectories>$(IntDir);$(ProjectDir)third_party\openvr\headers;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories><RuntimeLibrary>MultiThreaded</RuntimeLibrary><Optimization Condition="'$(Configuration)'=='Release'">MaxSpeed</Optimization><WholeProgramOptimization Condition="'$(Configuration)'=='Release'">true</WholeProgramOptimization><FunctionLevelLinking Condition="'$(Configuration)'=='Release'">true</FunctionLevelLinking><DebugInformationFormat>ProgramDatabase</DebugInformationFormat></ClCompile>
+    <Link><SubSystem>Windows</SubSystem><EntryPointSymbol>wmainCRTStartup</EntryPointSymbol><AdditionalLibraryDirectories>$(ProjectDir)third_party\openvr\lib\win64;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories><AdditionalDependencies>openvr_api.lib;d3d11.lib;dxgi.lib;user32.lib;gdi32.lib;advapi32.lib;%(AdditionalDependencies)</AdditionalDependencies><LinkTimeCodeGeneration Condition="'$(Configuration)'=='Release'">UseLinkTimeCodeGeneration</LinkTimeCodeGeneration><OptimizeReferences Condition="'$(Configuration)'=='Release'">true</OptimizeReferences><EnableCOMDATFolding Condition="'$(Configuration)'=='Release'">true</EnableCOMDATFolding><GenerateDebugInformation>true</GenerateDebugInformation><ProgramDatabaseFile>$(SymbolDir)$(TargetName).pdb</ProgramDatabaseFile><UACExecutionLevel>AsInvoker</UACExecutionLevel></Link>
+    <Manifest><AdditionalManifestFiles>$(ProjectDir)src\app.manifest;%(AdditionalManifestFiles)</AdditionalManifestFiles></Manifest>
+    <ResourceCompile><AdditionalIncludeDirectories>$(ProjectDir)src;$(ProjectDir)resources;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ResourceCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup><ClCompile Include="src\main.cpp"/><ClCompile Include="src\AdministratorInput.cpp"/><ClCompile Include="src\AdministratorInputDiagnostics.cpp"/><ClCompile Include="src\DesktopWindow.cpp"/><ClCompile Include="src\TextInputFocus.cpp"/><ClCompile Include="src\PhysicalInput.cpp"/><ClCompile Include="src\DesktopCapture.cpp"/><ClCompile Include="src\Notifications.cpp"/></ItemGroup>
+  <ItemGroup><ClInclude Include="src\AppResources.h"/><ResourceCompile Include="src\AppResources.rc"/><Image Include="resources\OVR_Desktop.ico"/></ItemGroup>
+  <ItemGroup><ClCompile Include="src\IntegrationSetup.cpp"/><ClCompile Include="src\CursorlessCapture.cpp"/></ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Target Name="PrepareDebugSymbols" BeforeTargets="Link">
+    <MakeDir Directories="$(SymbolDir)" />
+  </Target>
+  <Target Name="CompileDesktopShaders" BeforeTargets="ClCompile"
+          Inputs="$(ProjectDir)src\DesktopCapture.hlsl;$(MSBuildProjectFullPath)"
+          Outputs="$(IntDir)DesktopCaptureVertex.h;$(IntDir)DesktopCapturePixel.h">
+    <PropertyGroup><DesktopShaderCompiler>$([System.String]::Copy('$(WindowsSDK_ExecutablePath_x64)').Split(';').GetValue(0))\fxc.exe</DesktopShaderCompiler></PropertyGroup>
+    <Error Condition="!Exists('$(DesktopShaderCompiler)')" Text="Windows SDK FXC shader compiler is missing: $(DesktopShaderCompiler)" />
+    <MakeDir Directories="$(IntDir)" />
+    <Exec Command="&quot;$(DesktopShaderCompiler)&quot; /nologo /Ges /O3 /E vsMain /T vs_4_0 /Fh &quot;$(IntDir)DesktopCaptureVertex.h&quot; /Vn DesktopCaptureVertex &quot;$(ProjectDir)src\DesktopCapture.hlsl&quot;" />
+    <Exec Command="&quot;$(DesktopShaderCompiler)&quot; /nologo /Ges /O3 /E psMain /T ps_4_0 /Fh &quot;$(IntDir)DesktopCapturePixel.h&quot; /Vn DesktopCapturePixel &quot;$(ProjectDir)src\DesktopCapture.hlsl&quot;" />
+    <ItemGroup><FileWrites Include="$(IntDir)DesktopCaptureVertex.h;$(IntDir)DesktopCapturePixel.h" /></ItemGroup>
+  </Target>
+  <Target Name="CopyResources" AfterTargets="Build">
+    <ItemGroup><AssetFiles Include="$(ProjectDir)assets\**\*" /></ItemGroup>
+    <Copy SourceFiles="@(AssetFiles)" DestinationFiles="@(AssetFiles->'$(OutDir)assets\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true"/>
+    <Copy SourceFiles="$(ProjectDir)third_party\openvr\bin\win64\openvr_api.dll;$(ProjectDir)application.vrmanifest" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true"/>
+    <Copy SourceFiles="$(ProjectDir)third_party\openvr\LICENSE" DestinationFiles="$(OutDir)OPENVR-LICENSE.txt" SkipUnchangedFiles="true"/>
+    <Copy SourceFiles="$(ProjectDir)config\settings.ini" DestinationFolder="$(OutDir)" Condition="!Exists('$(OutDir)settings.ini')"/>
+  </Target>
+</Project>

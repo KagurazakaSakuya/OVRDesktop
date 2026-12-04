@@ -1,0 +1,94 @@
+{
+  "app_key": "local.ovrdesktop",
+  "controller_type": "vive_controller",
+  "description": "Double-squeeze BOTH grips together to show/hide; hold one grip to move screen; symmetric controls",
+  "name": "OVRDesktop - vive_controller - Dual Grip",
+  "bindings": {
+    "/actions/global": {
+      "sources": [
+        {
+          "path": "/user/hand/left/input/grip",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/global/in/grip"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/right/input/grip",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/global/in/grip"
+            }
+          }
+        }
+      ]
+    },
+    "/actions/desktop": {
+      "poses": [
+        {
+          "path": "/user/hand/left/pose/tip",
+          "output": "/actions/desktop/in/pose"
+        },
+        {
+          "path": "/user/hand/right/pose/tip",
+          "output": "/actions/desktop/in/pose"
+        }
+      ],
+      "sources": [
+        {
+          "path": "/user/hand/left/input/trigger",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/desktop/in/left_click"
+            }
+          },
+          "parameters": {
+            "click_activate_threshold": "0.65",
+            "click_deactivate_threshold": "0.5"
+          }
+        },
+        {
+          "path": "/user/hand/left/input/trackpad",
+          "mode": "trackpad",
+          "inputs": {
+            "position": {
+              "output": "/actions/desktop/in/scroll"
+            },
+            "click": {
+              "output": "/actions/desktop/in/right_click"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/right/input/trigger",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/desktop/in/left_click"
+            }
+          },
+          "parameters": {
+            "click_activate_threshold": "0.65",
+            "click_deactivate_threshold": "0.5"
+          }
+        },
+        {
+          "path": "/user/hand/right/input/trackpad",
+          "mode": "trackpad",
+          "inputs": {
+            "position": {
+              "output": "/actions/desktop/in/scroll"
+            },
+            "click": {
+              "output": "/actions/desktop/in/right_click"
+            }
+          }
+        }
+      ]
+    }
+  }
+}
