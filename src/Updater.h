@@ -37,7 +37,9 @@ struct ReleaseInfo {
     std::wstring htmlUrl;
     std::wstring assetName;
     std::wstring assetUrl;
+    std::wstring assetSha256;
     std::uint64_t assetSize = 0;
+    std::vector<std::wstring> mirrorUrls;
 };
 
 enum class State {
@@ -145,7 +147,18 @@ inline bool isTrustedDownloadUrl(std::wstring_view url) {
     return lower.rfind(L"https://github.com/", 0) == 0 ||
            lower.rfind(L"https://objects.githubusercontent.com/", 0) == 0 ||
            lower.rfind(L"https://release-assets.githubusercontent.com/", 0) == 0 ||
-           lower.rfind(L"https://codeload.github.com/", 0) == 0;
+           lower.rfind(L"https://codeload.github.com/", 0) == 0 ||
+           lower.rfind(L"https://gh-proxy.com/https://github.com/kagurazakasakuya/ovrdesktop/", 0) == 0;
+}
+
+inline std::wstring defaultReleaseDownloadUrl(std::wstring_view tagName, std::wstring_view assetName = desktop::version::DefaultReleaseAsset) {
+    return std::wstring(L"https://github.com/") + desktop::version::GitHubOwner + L"/" + desktop::version::GitHubRepo +
+        L"/releases/download/" + std::wstring(tagName) + L"/" + std::wstring(assetName);
+}
+
+inline std::wstring defaultMirrorUrlFor(std::wstring_view githubUrl) {
+    if (githubUrl.rfind(L"https://github.com/", 0) != 0) return {};
+    return std::wstring(desktop::version::DefaultMirrorPrefix) + std::wstring(githubUrl);
 }
 
 namespace detail {
@@ -321,7 +334,8 @@ inline std::optional<ReleaseInfo> parseGitHubReleaseJson(std::string_view json) 
         if (pos >= json.size() || json[pos] != ':') return {};
         ++pos;
         detail::skipWhitespace(json, pos);
-        if (key == "tag_name" || key == "name" || key == "body" || key == "html_url") {
+        if (key == "tag_name" || key == "name" || key == "body" || key == "html_url" ||
+            key == "asset_name" || key == "download_url" || key == "asset_sha256") {
             if (pos < json.size() && json[pos] == '"') {
                 std::string value;
                 if (!detail::parseJsonString(json, pos, value)) return {};
@@ -330,7 +344,36 @@ inline std::optional<ReleaseInfo> parseGitHubReleaseJson(std::string_view json) 
                 else if (key == "name") info.name = wide;
                 else if (key == "body") info.body = wide;
                 else if (key == "html_url") info.htmlUrl = wide;
+                else if (key == "asset_name") info.assetName = wide;
+                else if (key == "download_url") {
+                    if (isTrustedDownloadUrl(wide)) info.assetUrl = wide;
+                } else if (key == "asset_sha256") info.assetSha256 = toLowerAscii(wide);
             } else if (!detail::skipJsonValue(json, pos)) return {};
+        } else if (key == "asset_size") {
+            std::uint64_t size = 0;
+            if (detail::parseJsonUint(json, pos, size)) info.assetSize = size;
+            else if (!detail::skipJsonValue(json, pos)) return {};
+        } else if (key == "mirror_urls" && pos < json.size() && json[pos] == '[') {
+            ++pos;
+            detail::skipWhitespace(json, pos);
+            if (pos < json.size() && json[pos] == ']') {
+                ++pos;
+            } else {
+                while (pos < json.size()) {
+                    detail::skipWhitespace(json, pos);
+                    if (pos < json.size() && json[pos] == '"') {
+                        std::string value;
+                        if (!detail::parseJsonString(json, pos, value)) return {};
+                        const auto wide = utf8ToWide(value);
+                        if (isTrustedDownloadUrl(wide)) info.mirrorUrls.push_back(wide);
+                    } else if (!detail::skipJsonValue(json, pos)) return {};
+                    detail::skipWhitespace(json, pos);
+                    if (pos >= json.size()) return {};
+                    if (json[pos] == ']') { ++pos; break; }
+                    if (json[pos] != ',') return {};
+                    ++pos;
+                }
+            }
         } else if (key == "assets" && pos < json.size() && json[pos] == '[') {
             ++pos;
             detail::skipWhitespace(json, pos);
@@ -392,17 +435,32 @@ inline std::optional<ReleaseInfo> parseGitHubReleaseJson(std::string_view json) 
     }
 
     if (info.tagName.empty()) return {};
-    int bestScore = -1;
-    for (const auto& asset : assets) {
-        const int score = detail::scoreAsset(asset);
-        if (score > bestScore) {
-            bestScore = score;
-            info.assetName = asset.name;
-            info.assetUrl = asset.downloadUrl;
-            info.assetSize = asset.size;
+    if (info.assetUrl.empty()) {
+        int bestScore = -1;
+        for (const auto& asset : assets) {
+            const int score = detail::scoreAsset(asset);
+            if (score > bestScore) {
+                bestScore = score;
+                info.assetName = asset.name;
+                info.assetUrl = asset.downloadUrl;
+                info.assetSize = asset.size;
+            }
         }
     }
-    if (info.htmlUrl.empty()) info.htmlUrl = desktop::version::GitHubReleasesUrl;
+    // GitHub's web /releases/latest JSON provides tag_name without an assets array.
+    // Fall back to the deterministic package asset URL and its mirror.
+    if (info.assetUrl.empty() && assets.empty()) {
+        if (info.assetName.empty()) info.assetName = desktop::version::DefaultReleaseAsset;
+        info.assetUrl = defaultReleaseDownloadUrl(info.tagName, info.assetName);
+    }
+    if (!info.assetUrl.empty() && info.mirrorUrls.empty()) {
+        if (auto mirror = defaultMirrorUrlFor(info.assetUrl); !mirror.empty() && isTrustedDownloadUrl(mirror)) {
+            info.mirrorUrls.push_back(std::move(mirror));
+        }
+    }
+    if (info.htmlUrl.empty()) {
+        info.htmlUrl = std::wstring(desktop::version::GitHubReleasesUrl) + L"/tag/" + info.tagName;
+    }
     return info;
 }
 

@@ -1,5 +1,6 @@
 #include "Updater.h"
 #include <winhttp.h>
+#include <bcrypt.h>
 #include <shlobj.h>
 #include <shellapi.h>
 #include <chrono>
@@ -10,6 +11,7 @@
 #include <thread>
 
 #pragma comment(lib, "winhttp.lib")
+#pragma comment(lib, "bcrypt.lib")
 #pragma comment(lib, "shell32.lib")
 
 namespace {
@@ -71,7 +73,7 @@ std::wstring escapePowerShellSingleQuoted(std::wstring_view value) {
     return out;
 }
 
-WinHttpHandle openSession() {
+WinHttpHandle openSession(int connectTimeoutMs = 10000, int receiveTimeoutMs = 15000) {
     const std::wstring userAgent = std::wstring(L"OVRDesktop/") + desktop::version::Current;
     WinHttpHandle session(WinHttpOpen(userAgent.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
@@ -85,9 +87,53 @@ WinHttpHandle openSession() {
             protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
             WinHttpSetOption(session.get(), WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols));
         }
-        WinHttpSetTimeouts(session.get(), 15000, 15000, 30000, 30000);
+        WinHttpSetTimeouts(session.get(), connectTimeoutMs, connectTimeoutMs, receiveTimeoutMs, receiveTimeoutMs);
     }
     return session;
+}
+
+std::wstring computeFileSha256(const std::filesystem::path& path) {
+    BCRYPT_ALG_HANDLE alg = nullptr;
+    BCRYPT_HASH_HANDLE hash = nullptr;
+    if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0) return {};
+    struct Cleanup {
+        BCRYPT_ALG_HANDLE& a;
+        BCRYPT_HASH_HANDLE& h;
+        ~Cleanup() {
+            if (h) BCryptDestroyHash(h);
+            if (a) BCryptCloseAlgorithmProvider(a, 0);
+        }
+    } cleanup{alg, hash};
+
+    DWORD objLen = 0, dataLen = 0, hashLen = 0;
+    if (BCryptGetProperty(alg, BCRYPT_OBJECT_LENGTH, reinterpret_cast<PUCHAR>(&objLen), sizeof(objLen), &dataLen, 0) != 0 ||
+        BCryptGetProperty(alg, BCRYPT_HASH_LENGTH, reinterpret_cast<PUCHAR>(&hashLen), sizeof(hashLen), &dataLen, 0) != 0 ||
+        hashLen != 32) {
+        return {};
+    }
+    std::vector<UCHAR> obj(objLen);
+    if (BCryptCreateHash(alg, &hash, obj.data(), objLen, nullptr, 0, 0) != 0) return {};
+
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return {};
+    std::vector<char> buffer(65536);
+    while (in) {
+        in.read(buffer.data(), std::streamsize(buffer.size()));
+        const auto count = in.gcount();
+        if (count > 0) {
+            if (BCryptHashData(hash, reinterpret_cast<PUCHAR>(buffer.data()), ULONG(count), 0) != 0) return {};
+        }
+    }
+    UCHAR digest[32]{};
+    if (BCryptFinishHash(hash, digest, sizeof(digest), 0) != 0) return {};
+    static constexpr wchar_t hex[] = L"0123456789abcdef";
+    std::wstring out;
+    out.reserve(64);
+    for (UCHAR b : digest) {
+        out.push_back(hex[(b >> 4) & 0xF]);
+        out.push_back(hex[b & 0xF]);
+    }
+    return out;
 }
 
 struct ParsedUrl {
@@ -137,6 +183,58 @@ std::uint64_t queryContentLength(HINTERNET request) {
     wchar_t* end = nullptr;
     const auto value = wcstoull(buffer, &end, 10);
     return end && end != buffer ? std::uint64_t(value) : 0;
+}
+
+struct HttpTextResult {
+    DWORD status = 0;
+    DWORD win32Error = 0;
+    std::string body;
+    bool ok = false;
+};
+
+HttpTextResult fetchHttpsText(HINTERNET session, std::wstring_view url, const wchar_t* extraHeaders,
+    const std::atomic<bool>& cancel) {
+    HttpTextResult result;
+    const auto parsed = crackUrl(url);
+    if (!parsed.valid) return result;
+    WinHttpHandle connect(WinHttpConnect(session, parsed.host.c_str(), parsed.port, 0));
+    if (!connect) { result.win32Error = GetLastError(); return result; }
+    WinHttpHandle request(WinHttpOpenRequest(connect.get(), L"GET", parsed.path.c_str(),
+        nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
+    if (!request) { result.win32Error = GetLastError(); return result; }
+
+    DWORD redirect = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+    WinHttpSetOption(request.get(), WINHTTP_OPTION_REDIRECT_POLICY, &redirect, sizeof(redirect));
+    if (!WinHttpSendRequest(request.get(), extraHeaders ? extraHeaders : WINHTTP_NO_ADDITIONAL_HEADERS,
+            extraHeaders ? DWORD(-1) : 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+        !WinHttpReceiveResponse(request.get(), nullptr)) {
+        result.win32Error = GetLastError();
+        return result;
+    }
+    result.status = queryStatusCode(request.get());
+    if (result.status < 200 || result.status >= 300) return result;
+
+    result.body.reserve(16384);
+    for (;;) {
+        if (cancel.load(std::memory_order_acquire)) return result;
+        DWORD available = 0;
+        if (!WinHttpQueryDataAvailable(request.get(), &available)) {
+            result.win32Error = GetLastError();
+            return result;
+        }
+        if (available == 0) break;
+        if (result.body.size() + available > 2 * 1024 * 1024) return result;
+        const size_t offset = result.body.size();
+        result.body.resize(offset + available);
+        DWORD read = 0;
+        if (!WinHttpReadData(request.get(), result.body.data() + offset, available, &read)) {
+            result.win32Error = GetLastError();
+            return result;
+        }
+        result.body.resize(offset + read);
+    }
+    result.ok = !result.body.empty();
+    return result;
 }
 
 bool runHiddenProcess(std::wstring commandLine, DWORD timeoutMs, const std::atomic<bool>& cancel, DWORD& exitCode) {
@@ -368,78 +466,63 @@ struct AppUpdater::Impl {
             publish(cur);
         };
 
-        auto session = openSession();
+        auto session = openSession(8000, 12000);
         if (!session) { fail(L"WinHTTP initialization failed."); return; }
-        WinHttpHandle connect(WinHttpConnect(session.get(), desktop::version::GitHubLatestReleaseApiHost,
-            INTERNET_DEFAULT_HTTPS_PORT, 0));
-        if (!connect) { fail(L"Cannot connect to GitHub API."); return; }
-        WinHttpHandle request(WinHttpOpenRequest(connect.get(), L"GET",
-            desktop::version::GitHubLatestReleaseApiPath, nullptr, WINHTTP_NO_REFERER,
-            WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
-        if (!request) { fail(L"Cannot create GitHub API request."); return; }
 
-        DWORD redirect = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
-        WinHttpSetOption(request.get(), WINHTTP_OPTION_REDIRECT_POLICY, &redirect, sizeof(redirect));
-        const wchar_t* headers = L"Accept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28\r\n";
-        if (!WinHttpSendRequest(request.get(), headers, DWORD(-1), WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
-            !WinHttpReceiveResponse(request.get(), nullptr)) {
-            fail(L"Network request failed (" + std::to_wstring(GetLastError()) + L").");
-            return;
-        }
+        // Query rate-limit-free release sources first (direct GitHub manifest, mirror manifest,
+        // jsDelivr CDN, GitHub web /releases/latest JSON), keeping api.github.com as last fallback.
+        struct CheckSource {
+            const wchar_t* url;
+            const wchar_t* headers;
+        };
+        const std::array<CheckSource, 5> sources{{
+            { desktop::version::GitHubLatestManifestUrl, L"Accept: application/json\r\n" },
+            { desktop::version::MirrorLatestManifestUrl, L"Accept: application/json\r\n" },
+            { desktop::version::JsDelivrLatestManifestUrl, L"Accept: application/json\r\n" },
+            { desktop::version::GitHubWebLatestUrl, L"Accept: application/json\r\n" },
+            { desktop::version::GitHubApiLatestUrl, L"Accept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28\r\n" }
+        }};
 
-        const DWORD status = queryStatusCode(request.get());
-        if (status == 404) {
-            cur.state = desktop::updater::State::UpToDate;
-            cur.busy = false;
-            cur.latestVersion = desktop::version::Current;
-            cur.releaseTitle.clear();
-            cur.releaseNotes.clear();
-            cur.releaseUrl = desktop::version::GitHubReleasesUrl;
-            cur.assetName.clear();
-            cur.errorMessage.clear();
-            {
-                std::lock_guard<std::mutex> lock(mutex);
-                latestRelease.reset();
-            }
-            publish(cur);
-            return;
-        }
-        if (status == 403 || status == 429) {
-            fail(L"GitHub API rate limit exceeded (HTTP " + std::to_wstring(status) + L").");
-            return;
-        }
-        if (status < 200 || status >= 300) {
-            fail(L"GitHub API returned HTTP " + std::to_wstring(status) + L".");
-            return;
-        }
-
-        std::string body;
-        body.reserve(16384);
-        for (;;) {
+        std::optional<desktop::updater::ReleaseInfo> parsed;
+        std::wstring lastError;
+        bool sawNotFound = false;
+        for (const auto& source : sources) {
             if (cancel.load(std::memory_order_acquire)) return;
-            DWORD available = 0;
-            if (!WinHttpQueryDataAvailable(request.get(), &available)) {
-                fail(L"Failed reading GitHub response.");
-                return;
+            const auto response = fetchHttpsText(session.get(), source.url, source.headers, cancel);
+            if (cancel.load(std::memory_order_acquire)) return;
+            if (response.ok) {
+                parsed = desktop::updater::parseGitHubReleaseJson(response.body);
+                if (parsed) break;
+                lastError = L"Could not parse release metadata.";
+            } else if (response.status == 404) {
+                sawNotFound = true;
+            } else if (response.status == 403 || response.status == 429) {
+                lastError = L"GitHub API rate limit exceeded (HTTP " + std::to_wstring(response.status) + L").";
+            } else if (response.status > 0) {
+                lastError = L"Update server returned HTTP " + std::to_wstring(response.status) + L".";
+            } else if (response.win32Error != 0) {
+                lastError = L"Network request failed (" + std::to_wstring(response.win32Error) + L").";
             }
-            if (available == 0) break;
-            if (body.size() + available > 2 * 1024 * 1024) {
-                fail(L"GitHub response exceeded size limit.");
-                return;
-            }
-            const size_t offset = body.size();
-            body.resize(offset + available);
-            DWORD read = 0;
-            if (!WinHttpReadData(request.get(), body.data() + offset, available, &read)) {
-                fail(L"Failed reading GitHub response body.");
-                return;
-            }
-            body.resize(offset + read);
         }
 
-        auto parsed = desktop::updater::parseGitHubReleaseJson(body);
         if (!parsed) {
-            fail(L"Could not parse GitHub release metadata.");
+            if (sawNotFound && lastError.empty()) {
+                cur.state = desktop::updater::State::UpToDate;
+                cur.busy = false;
+                cur.latestVersion = desktop::version::Current;
+                cur.releaseTitle.clear();
+                cur.releaseNotes.clear();
+                cur.releaseUrl = desktop::version::GitHubReleasesUrl;
+                cur.assetName.clear();
+                cur.errorMessage.clear();
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    latestRelease.reset();
+                }
+                publish(cur);
+                return;
+            }
+            fail(lastError.empty() ? L"Could not reach GitHub or update mirrors." : lastError);
             return;
         }
 
@@ -477,14 +560,20 @@ struct AppUpdater::Impl {
             publish(cur);
         };
 
-        if (!release || release->assetUrl.empty() || !desktop::updater::isTrustedDownloadUrl(release->assetUrl)) {
-            fail(L"No downloadable Windows package was found in the latest GitHub release.");
-            return;
+        std::vector<std::wstring> downloadCandidates;
+        if (release) {
+            if (!release->assetUrl.empty() && desktop::updater::isTrustedDownloadUrl(release->assetUrl)) {
+                downloadCandidates.push_back(release->assetUrl);
+            }
+            for (const auto& mirror : release->mirrorUrls) {
+                if (desktop::updater::isTrustedDownloadUrl(mirror) &&
+                    std::find(downloadCandidates.begin(), downloadCandidates.end(), mirror) == downloadCandidates.end()) {
+                    downloadCandidates.push_back(mirror);
+                }
+            }
         }
-
-        auto parsedUrl = crackUrl(release->assetUrl);
-        if (!parsedUrl.valid) {
-            fail(L"Invalid release asset download URL.");
+        if (downloadCandidates.empty()) {
+            fail(L"No downloadable Windows package was found in the latest release.");
             return;
         }
 
@@ -496,29 +585,8 @@ struct AppUpdater::Impl {
         cur.errorMessage.clear();
         publish(cur);
 
-        auto session = openSession();
+        auto session = openSession(12000, 30000);
         if (!session) { fail(L"WinHTTP initialization failed."); return; }
-        WinHttpHandle connect(WinHttpConnect(session.get(), parsedUrl.host.c_str(), parsedUrl.port, 0));
-        if (!connect) { fail(L"Cannot connect to GitHub download host."); return; }
-        WinHttpHandle request(WinHttpOpenRequest(connect.get(), L"GET", parsedUrl.path.c_str(),
-            nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
-        if (!request) { fail(L"Cannot create download request."); return; }
-
-        DWORD redirect = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
-        WinHttpSetOption(request.get(), WINHTTP_OPTION_REDIRECT_POLICY, &redirect, sizeof(redirect));
-        const wchar_t* headers = L"Accept: application/octet-stream\r\n";
-        if (!WinHttpSendRequest(request.get(), headers, DWORD(-1), WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
-            !WinHttpReceiveResponse(request.get(), nullptr)) {
-            fail(L"Download request failed (" + std::to_wstring(GetLastError()) + L").");
-            return;
-        }
-        const DWORD status = queryStatusCode(request.get());
-        if (status < 200 || status >= 300) {
-            fail(L"Download failed with HTTP " + std::to_wstring(status) + L".");
-            return;
-        }
-        const auto headerLen = queryContentLength(request.get());
-        if (headerLen > 0) cur.bytesTotal = headerLen;
 
         const auto stagingDir = updatesBaseDirectory() / (L"stage-" + sanitizePathSegment(release->tagName));
         std::error_code ec;
@@ -527,49 +595,105 @@ struct AppUpdater::Impl {
         if (ec) { fail(L"Cannot create update staging directory."); return; }
 
         const auto assetFile = stagingDir / sanitizePathSegment(release->assetName);
-        {
-            std::ofstream out(assetFile, std::ios::binary | std::ios::trunc);
-            if (!out) { fail(L"Cannot create downloaded update file."); return; }
-            std::vector<char> buffer(65536);
-            int lastPercent = -1;
-            auto lastPublish = std::chrono::steady_clock::now();
-            for (;;) {
-                if (cancel.load(std::memory_order_acquire)) return;
-                DWORD available = 0;
-                if (!WinHttpQueryDataAvailable(request.get(), &available)) {
-                    fail(L"Connection interrupted while downloading update.");
-                    return;
-                }
-                if (available == 0) break;
-                while (available > 0) {
+        bool downloaded = false;
+        std::wstring lastError;
+
+        for (const auto& candidateUrl : downloadCandidates) {
+            if (cancel.load(std::memory_order_acquire)) return;
+            const auto parsedUrl = crackUrl(candidateUrl);
+            if (!parsedUrl.valid) continue;
+
+            cur.bytesDownloaded = 0;
+            cur.bytesTotal = release->assetSize;
+            cur.progressPercent = 0;
+            publish(cur);
+
+            WinHttpHandle connect(WinHttpConnect(session.get(), parsedUrl.host.c_str(), parsedUrl.port, 0));
+            if (!connect) { lastError = L"Cannot connect to download host."; continue; }
+            WinHttpHandle request(WinHttpOpenRequest(connect.get(), L"GET", parsedUrl.path.c_str(),
+                nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
+            if (!request) { lastError = L"Cannot create download request."; continue; }
+
+            DWORD redirect = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+            WinHttpSetOption(request.get(), WINHTTP_OPTION_REDIRECT_POLICY, &redirect, sizeof(redirect));
+            const wchar_t* headers = L"Accept: application/octet-stream\r\n";
+            if (!WinHttpSendRequest(request.get(), headers, DWORD(-1), WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+                !WinHttpReceiveResponse(request.get(), nullptr)) {
+                lastError = L"Download request failed (" + std::to_wstring(GetLastError()) + L").";
+                continue;
+            }
+            const DWORD status = queryStatusCode(request.get());
+            if (status < 200 || status >= 300) {
+                lastError = L"Download failed with HTTP " + std::to_wstring(status) + L".";
+                continue;
+            }
+            const auto headerLen = queryContentLength(request.get());
+            if (headerLen > 0) cur.bytesTotal = headerLen;
+
+            bool streamOk = true;
+            {
+                std::ofstream out(assetFile, std::ios::binary | std::ios::trunc);
+                if (!out) { fail(L"Cannot create downloaded update file."); return; }
+                std::vector<char> buffer(65536);
+                int lastPercent = -1;
+                auto lastPublish = std::chrono::steady_clock::now();
+                for (;;) {
                     if (cancel.load(std::memory_order_acquire)) return;
-                    const DWORD chunk = std::min<DWORD>(available, DWORD(buffer.size()));
-                    DWORD read = 0;
-                    if (!WinHttpReadData(request.get(), buffer.data(), chunk, &read)) {
-                        fail(L"Failed reading downloaded update data.");
-                        return;
+                    DWORD available = 0;
+                    if (!WinHttpQueryDataAvailable(request.get(), &available)) {
+                        lastError = L"Connection interrupted while downloading update.";
+                        streamOk = false;
+                        break;
                     }
-                    if (read == 0) break;
-                    out.write(buffer.data(), std::streamsize(read));
-                    if (!out) { fail(L"Failed writing update file to disk."); return; }
-                    cur.bytesDownloaded += read;
-                    available -= read;
-                    const int percent = cur.bytesTotal > 0
-                        ? int(std::min<std::uint64_t>(100, (cur.bytesDownloaded * 100) / cur.bytesTotal))
-                        : 0;
-                    const auto now = std::chrono::steady_clock::now();
-                    if (percent != lastPercent || now - lastPublish >= std::chrono::milliseconds(150)) {
-                        cur.progressPercent = percent;
-                        lastPercent = percent;
-                        lastPublish = now;
-                        publish(cur);
+                    if (available == 0) break;
+                    while (available > 0) {
+                        if (cancel.load(std::memory_order_acquire)) return;
+                        const DWORD chunk = std::min<DWORD>(available, DWORD(buffer.size()));
+                        DWORD read = 0;
+                        if (!WinHttpReadData(request.get(), buffer.data(), chunk, &read)) {
+                            lastError = L"Failed reading downloaded update data.";
+                            streamOk = false;
+                            break;
+                        }
+                        if (read == 0) break;
+                        out.write(buffer.data(), std::streamsize(read));
+                        if (!out) { fail(L"Failed writing update file to disk."); return; }
+                        cur.bytesDownloaded += read;
+                        available -= read;
+                        const int percent = cur.bytesTotal > 0
+                            ? int(std::min<std::uint64_t>(100, (cur.bytesDownloaded * 100) / cur.bytesTotal))
+                            : 0;
+                        const auto now = std::chrono::steady_clock::now();
+                        if (percent != lastPercent || now - lastPublish >= std::chrono::milliseconds(150)) {
+                            cur.progressPercent = percent;
+                            lastPercent = percent;
+                            lastPublish = now;
+                            publish(cur);
+                        }
                     }
+                    if (!streamOk) break;
+                }
+                if (!out || cur.bytesDownloaded == 0) streamOk = false;
+            }
+
+            if (!streamOk) continue;
+
+            if (!release->assetSha256.empty()) {
+                const auto actualHash = computeFileSha256(assetFile);
+                if (actualHash != release->assetSha256) {
+                    lastError = L"Downloaded file SHA-256 verification failed.";
+                    std::filesystem::remove(assetFile, ec);
+                    continue;
                 }
             }
-            if (!out || cur.bytesDownloaded == 0) {
-                fail(L"Downloaded update file is empty.");
-                return;
-            }
+
+            downloaded = true;
+            break;
+        }
+
+        if (!downloaded) {
+            fail(lastError.empty() ? L"Failed downloading update from GitHub and mirrors." : lastError);
+            return;
         }
 
         cur.state = desktop::updater::State::Applying;

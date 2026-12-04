@@ -24,9 +24,33 @@ jobs:
         shell: pwsh
         run: .\scripts\package.ps1 -Configuration Release
 
+      - name: Generate latest.json Manifest
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $zip = "build/OVRDesktop-performance-win64.zip"
+          $item = Get-Item $zip
+          $sha256 = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $dl = "https://github.com/${{ github.repository }}/releases/download/$tag/OVRDesktop-performance-win64.zip"
+          $manifest = [ordered]@{
+            tag_name = $tag
+            name = "OVR Desktop $tag"
+            body = "Automated release $tag"
+            html_url = "https://github.com/${{ github.repository }}/releases/tag/$tag"
+            asset_name = "OVRDesktop-performance-win64.zip"
+            asset_size = $item.Length
+            asset_sha256 = $sha256
+            download_url = $dl
+            mirror_urls = @("https://gh-proxy.com/$dl")
+          } | ConvertTo-Json -Depth 4
+          [System.IO.File]::WriteAllText("build/latest.json", $manifest, [System.Text.UTF8Encoding]::new($false))
+
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: build/OVRDesktop-performance-win64.zip
+          files: |
+            build/OVRDesktop-performance-win64.zip
+            build/latest.json
           generate_release_notes: true
