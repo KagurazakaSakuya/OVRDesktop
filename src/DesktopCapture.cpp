@@ -3,6 +3,7 @@
 #include "DesktopCapturePixel.h"
 #include <d3d11_4.h>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 
 namespace {
@@ -89,7 +90,7 @@ void DesktopCapture::initializeTextures(const D3D11_TEXTURE2D_DESC& sourceDesc,b
     // Metadata and the shared panel device exist while the desktop is hidden.
     // Allocate capture-specific GPU state only when a frame is available.
     if(!rasterizer_) initializePipeline();
-    sourceView_.Reset(); source_.Reset(); targetView_.Reset(); renderTarget_.Reset(); target_.Reset(); sharedHandle_=nullptr;
+    sourceView_.Reset(); source_.Reset(); targetView_.Reset(); target_.Reset();
     sourceBytes_=std::uint64_t(sourceDesc.Width)*sourceDesc.Height*4;
     D3D11_TEXTURE2D_DESC tex{};
     tex.Width=sourceDesc.Width; tex.Height=sourceDesc.Height; tex.MipLevels=1; tex.ArraySize=1;
@@ -105,35 +106,27 @@ void DesktopCapture::initializeTarget() {
     auto rect=desktopRect();
     Settings rendering; rendering.scale=scale_; rendering.resolutionHeight=resolutionHeight_;
     auto size=rendering.renderSize(rect.width,rect.height);
-    // Render into a private non-shared target, then atomically CopyResource into
-    // a single-mip DXGI shared texture submitted via TextureType_DXGISharedHandle.
-    // This bypasses SteamVR's TextureType_DirectX internal mipmapped copy (whose
-    // lower mip levels can stay unpopulated/black at distance on some runtimes).
-    D3D11_TEXTURE2D_DESC rtDesc{};
-    rtDesc.MipLevels=1; rtDesc.ArraySize=1; rtDesc.SampleDesc.Count=1; rtDesc.Usage=D3D11_USAGE_DEFAULT;
-    rtDesc.Width=UINT(size.x); rtDesc.Height=UINT(size.y); rtDesc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
-    rtDesc.BindFlags=D3D11_BIND_RENDER_TARGET;
+    D3D11_TEXTURE2D_DESC tex{};
+    tex.MipLevels=1; tex.ArraySize=1; tex.SampleDesc.Count=1; tex.Usage=D3D11_USAGE_DEFAULT;
+    tex.Width=UINT(size.x); tex.Height=UINT(size.y); tex.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
+    tex.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE; tex.MiscFlags=D3D11_RESOURCE_MISC_SHARED;
+    ComPtr<ID3D11Texture2D> nextTarget; ComPtr<ID3D11RenderTargetView> nextView;
+    check(device_->CreateTexture2D(&tex,nullptr,&nextTarget),"Create overlay texture");
+    check(device_->CreateRenderTargetView(nextTarget.Get(),nullptr,&nextView),"Create overlay target view");
+    target_=std::move(nextTarget); targetView_=std::move(nextView); targetWidth_=tex.Width; targetHeight_=tex.Height;
+}
 
-    D3D11_TEXTURE2D_DESC sharedDesc=rtDesc;
-    sharedDesc.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_RENDER_TARGET;
-    sharedDesc.MiscFlags=D3D11_RESOURCE_MISC_SHARED;
-
-    ComPtr<ID3D11Texture2D> nextRenderTarget,nextSharedTarget;
-    ComPtr<ID3D11RenderTargetView> nextView;
-    check(device_->CreateTexture2D(&rtDesc,nullptr,&nextRenderTarget),"Create overlay render target");
-    check(device_->CreateRenderTargetView(nextRenderTarget.Get(),nullptr,&nextView),"Create overlay target view");
-    check(device_->CreateTexture2D(&sharedDesc,nullptr,&nextSharedTarget),"Create shared overlay texture");
-    ComPtr<IDXGIResource> sharedResource;
-    check(nextSharedTarget.As(&sharedResource),"Query overlay DXGI resource");
-    HANDLE nextHandle=nullptr;
-    check(sharedResource->GetSharedHandle(&nextHandle),"Get overlay DXGI shared handle");
-    if(!nextHandle) throw std::runtime_error("Overlay DXGI shared handle is null");
-
-    renderTarget_=std::move(nextRenderTarget);
-    targetView_=std::move(nextView);
-    target_=std::move(nextSharedTarget);
-    sharedHandle_=nextHandle;
-    targetWidth_=sharedDesc.Width; targetHeight_=sharedDesc.Height;
+std::string DesktopCapture::adapterSummary() const {
+    ComPtr<IDXGIDevice> dxgiDevice; ComPtr<IDXGIAdapter> adapter; ComPtr<IDXGIAdapter1> adapter1;
+    if(FAILED(device_.As(&dxgiDevice)) || FAILED(dxgiDevice->GetAdapter(&adapter)) || FAILED(adapter.As(&adapter1))) return "unknown";
+    DXGI_ADAPTER_DESC1 desc{};
+    if(FAILED(adapter1->GetDesc1(&desc))) return "unknown";
+    int len=WideCharToMultiByte(CP_UTF8,0,desc.Description,-1,nullptr,0,nullptr,nullptr);
+    std::string name(len>1?size_t(len-1):0,'\0');
+    if(len>1) WideCharToMultiByte(CP_UTF8,0,desc.Description,-1,name.data(),len,nullptr,nullptr);
+    char ids[64]{};
+    std::snprintf(ids,sizeof(ids)," (ven=0x%04X dev=0x%04X)",desc.VendorId,desc.DeviceId);
+    return name+ids;
 }
 
 void DesktopCapture::configureRendering(const Settings& settings) {
@@ -152,7 +145,7 @@ void DesktopCapture::resetDuplication() {
     cursorless_.reset(); duplication_.Reset(); frameState_.invalidate();
     // render() unbinds both views and flushes its work. OpenVR owns its submitted
     // reference until ClearOverlayTexture; callers hide/clear it before reuse.
-    sourceView_.Reset(); source_.Reset(); targetView_.Reset(); renderTarget_.Reset(); target_.Reset(); sharedHandle_=nullptr;
+    sourceView_.Reset(); source_.Reset(); targetView_.Reset(); target_.Reset();
     sourceBytes_=0; targetWidth_=targetHeight_=0;
 }
 
@@ -280,10 +273,7 @@ void DesktopCapture::render(const desktop::CaptureMarker& marker) {
     context_->PSSetShaderResources(0,1,&view); context_->PSSetSamplers(0,1,&sampler); context_->PSSetConstantBuffers(0,1,&constants);
     context_->Draw(3,0);
     ID3D11ShaderResourceView* nullView=nullptr; context_->PSSetShaderResources(0,1,&nullView);
-    context_->OMSetRenderTargets(0,nullptr,nullptr);
-    // Atomic CopyResource into the shared texture for TextureType_DXGISharedHandle.
-    context_->CopyResource(target_.Get(),renderTarget_.Get());
-    context_->Flush();
+    context_->OMSetRenderTargets(0,nullptr,nullptr); context_->Flush();
     frameState_.rendered(marker); ++statistics_.rendered;
 }
 
@@ -316,7 +306,7 @@ CaptureVerification DesktopCapture::verifyPipeline(int adapterIndex) {
     // the reference draw can never repair the optimized pipeline's cached pixels.
     DesktopCapture optimized(adapterIndex),legacy(adapterIndex);
     if(optimized.vertex_ || optimized.pixel_ || optimized.sampler_ || optimized.constants_ || optimized.rasterizer_
-        || optimized.blend_ || optimized.depthStencil_ || optimized.source_ || optimized.renderTarget_ || optimized.target_ || optimized.sharedHandle_)
+        || optimized.blend_ || optimized.depthStencil_ || optimized.source_ || optimized.target_)
         throw std::runtime_error("Hidden capture allocated its rendering pipeline before the first frame");
     CaptureVerification result;
     D3D11_TEXTURE2D_DESC input{};
@@ -405,7 +395,7 @@ CaptureVerification DesktopCapture::verifyPipeline(int adapterIndex) {
         optimized.configureRendering(quality);
         if(optimized.revision()!=revisionBefore+1) throw std::runtime_error("Unchanged quality recreated the target");
         optimized.resetDuplication(); legacy.resetDuplication();
-        if(optimized.texture() || optimized.sharedHandle() || optimized.source_ || optimized.sourceView_ || optimized.renderTarget_ || optimized.targetView_
+        if(optimized.texture() || optimized.source_ || optimized.sourceView_ || optimized.targetView_
             || optimized.width()!=0 || optimized.height()!=0)
             throw std::runtime_error("Hidden capture retained its desktop textures");
         // Contents can change while duplication is unavailable. A pointer-only
@@ -475,13 +465,6 @@ CaptureVerification DesktopCapture::verifyPipeline(int adapterIndex) {
             throw std::runtime_error("Shared D3D11 blend state polluted rendered desktop pixels");
         for(size_t i=3;i<recovered.size();i+=4)
             if(recovered[i]!=255) throw std::runtime_error("Shared D3D11 blend state leaked translucent desktop alpha");
-        // Verify the shared handle opens cleanly on a second D3D11 device with MipLevels == 1 and opaque pixels.
-        if(!optimized.sharedHandle()) throw std::runtime_error("Overlay shared handle is unavailable");
-        ComPtr<ID3D11Texture2D> opened;
-        check(legacy.device_->OpenSharedResource(optimized.sharedHandle(),IID_PPV_ARGS(&opened)),"Open shared overlay handle on compositor device");
-        D3D11_TEXTURE2D_DESC openedDesc{}; opened->GetDesc(&openedDesc);
-        if(openedDesc.MipLevels!=1 || openedDesc.Width!=optimized.width() || openedDesc.Height!=optimized.height())
-            throw std::runtime_error("Shared overlay handle descriptor mismatch");
         ++result.comparisons; result.pixels+=recovered.size()/4;
     }
     ++result.comparisons; result.pixels+=std::uint64_t(input.Width)*input.Height;

@@ -27,6 +27,8 @@
 #include "SettingsLocation.h"
 #include "HeadsetRefreshRate.h"
 #include "DesktopStatusPanel.h"
+#include "AppVersion.h"
+#include <d3d11_4.h>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -100,25 +102,93 @@ public:
         checkOverlay(vr::VROverlay()->SetOverlayFlag(handle,vr::VROverlayFlags_IgnoreTextureAlpha,true),"Ignore desktop texture alpha");
     }
     ~Overlay(){ if(handle) { vr::VROverlay()->HideOverlay(handle); vr::VROverlay()->ClearOverlayTexture(handle); vr::VROverlay()->DestroyOverlay(handle); } }
-    static void submit(vr::VROverlayHandle_t overlayHandle,const DesktopCapture& capture,const char* operation,bool& useSharedHandle,bool& loggedMode) {
-        if(useSharedHandle && capture.sharedHandle()) {
-            vr::Texture_t shared{capture.sharedHandle(),vr::TextureType_DXGISharedHandle,vr::ColorSpace_Gamma};
-            const auto error=vr::VROverlay()->SetOverlayTexture(overlayHandle,&shared);
-            if(error==vr::VROverlayError_None) {
-                if(!loggedMode) {
-                    std::cout << "Desktop overlay texture: DXGISharedHandle (" << capture.width() << 'x' << capture.height() << ", MipLevels=1)\n";
-                    loggedMode=true;
-                }
+    static std::string hmdString(vr::ETrackedDeviceProperty prop) {
+        char buf[256]{}; vr::TrackedPropertyError err{};
+        vr::VRSystem()->GetStringTrackedDeviceProperty(vr::k_unTrackedDeviceIndex_Hmd,prop,buf,uint32_t(sizeof(buf)),&err);
+        return err==vr::TrackedProp_Success?std::string(buf):std::string();
+    }
+    static void inspectCompositorTexture(const char* label,vr::VROverlayHandle_t overlayHandle,ID3D11Device* device,ID3D11Texture2D* refTexture,ID3D11Texture2D* expectedTex=nullptr) {
+        try {
+            if(!device || !refTexture) return;
+            void* nativeSrv=nullptr; uint32_t w=0,h=0,fmt=0;
+            vr::ETextureType api{}; vr::EColorSpace cs{}; vr::VRTextureBounds_t bounds{};
+            const auto err=vr::VROverlay()->GetOverlayTexture(overlayHandle,&nativeSrv,refTexture,&w,&h,&fmt,&api,&cs,&bounds);
+            if(err!=vr::VROverlayError_None || !nativeSrv) {
+                std::cout << "OverlayDiag[" << label << "]: GetOverlayTexture err=" << int(err) << '\n' << std::flush;
                 return;
             }
-            std::cerr << "DXGISharedHandle overlay submit failed (" << vr::VROverlay()->GetOverlayErrorNameFromEnum(error)
-                << "); falling back to TextureType_DirectX.\n";
-            useSharedHandle=false;
-        }
+            struct Guard {
+                vr::VROverlayHandle_t h; void* p;
+                ~Guard() { vr::VROverlay()->ReleaseNativeOverlayHandle(h,p); }
+            } guard{overlayHandle,nativeSrv};
+            auto* srv=static_cast<ID3D11ShaderResourceView*>(nativeSrv);
+            D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{}; srv->GetDesc(&srvDesc);
+            ComPtr<ID3D11Resource> res; srv->GetResource(&res);
+            ComPtr<ID3D11Texture2D> tex;
+            if(!res || FAILED(res.As(&tex))) {
+                std::cout << "OverlayDiag[" << label << "]: GetOverlayTexture returned non-Texture2D\n" << std::flush;
+                return;
+            }
+            D3D11_TEXTURE2D_DESC td{}; tex->GetDesc(&td);
+            ComPtr<ID3D11DeviceContext> ctx; device->GetImmediateContext(&ctx);
+            ComPtr<ID3D11Multithread> mt; ctx.As(&mt);
+            struct Lock {
+                ID3D11Multithread* m;
+                explicit Lock(ID3D11Multithread* v):m(v) { if(m) m->Enter(); }
+                ~Lock() { if(m) m->Leave(); }
+            } lock{mt.Get()};
+            auto isRgba8=[](DXGI_FORMAT f) {
+                return f==DXGI_FORMAT_R8G8B8A8_UNORM || f==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || f==DXGI_FORMAT_R8G8B8A8_TYPELESS
+                    || f==DXGI_FORMAT_B8G8R8A8_UNORM || f==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB || f==DXGI_FORMAT_B8G8R8A8_TYPELESS;
+            };
+            auto sampleMip=[&](UINT mip,std::string& out) {
+                if(mip>=td.MipLevels) { out="n/a"; return; }
+                if(!isRgba8(td.Format)) { out="fmt-other"; return; }
+                const UINT mw=std::max(1u,td.Width>>mip),mh=std::max(1u,td.Height>>mip);
+                D3D11_TEXTURE2D_DESC sd{};
+                sd.Width=1; sd.Height=1; sd.MipLevels=1; sd.ArraySize=1;
+                sd.Format=td.Format; sd.SampleDesc.Count=1;
+                sd.Usage=D3D11_USAGE_STAGING; sd.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+                ComPtr<ID3D11Texture2D> stg;
+                if(FAILED(device->CreateTexture2D(&sd,nullptr,&stg))) { out="err"; return; }
+                const UINT pts[5][2]={{mw/2,mh/2},{mw/8,mh/8},{(mw*7)/8,mh/8},{mw/8,(mh*7)/8},{(mw*7)/8,(mh*7)/8}};
+                unsigned maxC[4]{0,0,0,0};
+                for(const auto& pt:pts) {
+                    const UINT px=std::min(pt[0],mw-1),py=std::min(pt[1],mh-1);
+                    D3D11_BOX box{px,py,0,px+1,py+1,1};
+                    ctx->CopySubresourceRegion(stg.Get(),0,0,0,0,tex.Get(),mip,&box);
+                    D3D11_MAPPED_SUBRESOURCE map{};
+                    if(FAILED(ctx->Map(stg.Get(),0,D3D11_MAP_READ,0,&map))) { out="maperr"; return; }
+                    const auto* p=static_cast<const unsigned char*>(map.pData);
+                    for(int c=0;c<4;++c) maxC[c]=std::max(maxC[c],unsigned(p[c]));
+                    ctx->Unmap(stg.Get(),0);
+                }
+                char buf[48]{}; std::snprintf(buf,sizeof(buf),"max(%u,%u,%u,%u)",maxC[0],maxC[1],maxC[2],maxC[3]);
+                out=buf;
+            };
+            std::string mip0,mip1,mip2;
+            sampleMip(0,mip0); sampleMip(1,mip1); sampleMip(2,mip2);
+            std::cout << "OverlayDiag[" << label << "]: size=" << td.Width << 'x' << td.Height
+                << " fmt=" << int(td.Format) << " mips=" << td.MipLevels
+                << " bind=0x" << std::hex << td.BindFlags << " misc=0x" << td.MiscFlags << std::dec
+                << " srvFmt=" << int(srvDesc.Format) << " srvMips=" << srvDesc.Texture2D.MipLevels
+                << " api=" << int(api) << " cs=" << int(cs)
+                << " sameTex=" << (expectedTex && tex.Get()==expectedTex?1:0)
+                << " mip0=" << mip0 << " mip1=" << mip1 << " mip2=" << mip2 << '\n' << std::flush;
+        } catch(...) {}
+    }
+    static void submit(vr::VROverlayHandle_t overlayHandle,const DesktopCapture& capture,const char* operation,bool& loggedMode) {
         vr::Texture_t direct{capture.texture(),vr::TextureType_DirectX,vr::ColorSpace_Gamma};
         checkOverlay(vr::VROverlay()->SetOverlayTexture(overlayHandle,&direct),operation);
         if(!loggedMode) {
-            std::cout << "Desktop overlay texture: DirectX (" << capture.width() << 'x' << capture.height() << ")\n";
+            D3D11_TEXTURE2D_DESC td{};
+            if(capture.texture()) capture.texture()->GetDesc(&td);
+            std::cout << "Desktop overlay texture: DirectX (" << td.Width << 'x' << td.Height
+                << " fmt=" << int(td.Format) << " mips=" << td.MipLevels << " misc=0x" << std::hex << td.MiscFlags << std::dec
+                << ") GPU=" << capture.adapterSummary()
+                << " HMD=" << hmdString(vr::Prop_TrackingSystemName_String) << "/" << hmdString(vr::Prop_ModelNumber_String)
+                << " Driver=" << hmdString(vr::Prop_DriverVersion_String) << '\n' << std::flush;
+            inspectCompositorTexture("screen-init",overlayHandle,capture.device(),capture.texture(),capture.texture());
             loggedMode=true;
         }
     }
@@ -352,7 +422,8 @@ int runOverlay(Settings settings,const std::filesystem::path& root,Administrator
     auto nextStatusClock=previous+std::chrono::seconds(1);
     SYSTEMTIME localTime{}; GetLocalTime(&localTime);
     auto statusSnapshot=desktopStatusState.sample(vr::VRSystem(),localTime,previous);
-    bool captureReady=false,captureAttempted=false,textureSubmitted=false,useSharedHandle=true,loggedOverlayMode=false;
+    bool captureReady=false,captureAttempted=false,textureSubmitted=false,loggedOverlayMode=false,loggedLiveDiag=false;
+    std::optional<Clock::time_point> firstShownAt;
     uint64_t submittedRevision=0;
     desktop::StickScroll stickScroll;
     auto resetPointer=[&]() {
@@ -380,7 +451,7 @@ int runOverlay(Settings settings,const std::filesystem::path& root,Administrator
             }
             if(captureReady && capture.texture()) {
 
-                Overlay::submit(overlay.handle,capture,"Apply desktop quality",useSharedHandle,loggedOverlayMode);
+                Overlay::submit(overlay.handle,capture,"Apply desktop quality",loggedOverlayMode);
                 submittedRevision=capture.revision(); textureSubmitted=true;
             }
             nextCapture=Clock::now();
@@ -612,7 +683,7 @@ int runOverlay(Settings settings,const std::filesystem::path& root,Administrator
             if(nextCapture<=now) nextCapture=now+frameInterval;
             if(captureReady && (!textureSubmitted || submittedRevision!=capture.revision())) {
 
-                Overlay::submit(overlay.handle,capture,"Submit desktop texture",useSharedHandle,loggedOverlayMode);
+                Overlay::submit(overlay.handle,capture,"Submit desktop texture",loggedOverlayMode);
                 submittedRevision=capture.revision(); textureSubmitted=true;
             }
         }
@@ -735,6 +806,14 @@ int runOverlay(Settings settings,const std::filesystem::path& root,Administrator
             hudRelative?std::optional<desktop::Transform>{desktop::DesktopStatusLayout::pose(*hudRelative,settings.width,height)}:std::nullopt);
         toolbar.update(Toolbar::pose(screen,settings.width,height,collapsed),settings.width,settings.touchMode,settings.stabilization,settings.deadzonePx,hovered,pinned,collapsed,hud.enabled(),hudHead,
             hudRelative?std::optional<desktop::Transform>{Toolbar::pose(*hudRelative,settings.width,height,collapsed)}:std::nullopt,settingsOpen,pointerEnabled);
+        if(!loggedLiveDiag && shown && textureSubmitted && capture.texture()) {
+            if(!firstShownAt) firstShownAt=now;
+            else if(now-*firstShownAt>=std::chrono::seconds(2)) {
+                Overlay::inspectCompositorTexture("screen-live",overlay.handle,capture.device(),capture.texture(),capture.texture());
+                Overlay::inspectCompositorTexture("toolbar-live",toolbar.handle(),capture.device(),capture.texture());
+                loggedLiveDiag=true;
+            }
+        }
         if(settingsOpen) settingsPanel.update(settings,rect,layoutChanged?-1:settingsHover,screen,hudHead,hudRelative);
         else settingsPanel.hide();
         std::array<desktop::KeyboardPointerSample,2> keyboardHands{};
@@ -1082,7 +1161,7 @@ int wmain(int argc,wchar_t** argv) {
             panelCanvas.draw(false,true,6,2); panel.upload(panelCanvas.rgba()); panel.submit(toolbar.handle());
             panel.submit(keyboard.handle());
             int frames=0,headFrames=0,leftHandFrames=0,rightHandFrames=0,inputFrames=0;
-            bool smokeSharedHandle=true,smokeLoggedMode=false;
+            bool smokeLoggedMode=false;
             auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
             while(std::chrono::steady_clock::now()<deadline && running) {
                 if(controller.update()) ++inputFrames;
@@ -1091,7 +1170,7 @@ int wmain(int argc,wchar_t** argv) {
                 if(controller.pose(1)) ++rightHandFrames;
                 if(capture.update()) {
     
-                    Overlay::submit(overlay.handle,capture,"Smoke: submit hidden desktop texture",smokeSharedHandle,smokeLoggedMode);
+                    Overlay::submit(overlay.handle,capture,"Smoke: submit hidden desktop texture",smokeLoggedMode);
                     ++frames;
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(16));
@@ -1117,6 +1196,7 @@ int wmain(int argc,wchar_t** argv) {
             std::streambuf* out; std::streambuf* err;
             ~Redirect(){ std::cout.rdbuf(out); std::cerr.rdbuf(err); }
         } redirect{std::cout.rdbuf(log.rdbuf()),std::cerr.rdbuf(log.rdbuf())};
+        std::cout << "=== OVRDesktop v" << desktop::version::CurrentUtf8 << " | Elevated: " << (elevated()?"yes":"no") << " ===\n" << std::flush;
         std::unique_ptr<ShutdownWatch> startupWatch;
         if(vr::VR_IsRuntimeInstalled()) {
             auto processes=steamVrProcesses(runtimeDirectory(),false);

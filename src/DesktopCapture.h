@@ -25,10 +25,9 @@ class DesktopCapture {
     ComPtr<IDXGIOutput1> output_;
     ComPtr<IDXGIOutputDuplication> duplication_;
     std::unique_ptr<CursorlessCapture> cursorless_;
-    ComPtr<ID3D11Texture2D> source_, renderTarget_, target_;
+    ComPtr<ID3D11Texture2D> source_, target_;
     ComPtr<ID3D11ShaderResourceView> sourceView_;
     ComPtr<ID3D11RenderTargetView> targetView_;
-    HANDLE sharedHandle_=nullptr;
     ComPtr<ID3D11VertexShader> vertex_;
     ComPtr<ID3D11PixelShader> pixel_;
     ComPtr<ID3D11SamplerState> sampler_;
@@ -70,8 +69,8 @@ public:
     // Caller clears the submitted OpenVR reference before resizing the target.
     void configureRendering(const Settings& settings);
     ID3D11Texture2D* texture() const { return target_.Get(); }
-    HANDLE sharedHandle() const { return sharedHandle_; }
     ID3D11Device* device() const { return device_.Get(); }
+    std::string adapterSummary() const;
     void showCursorMarker(bool value) { drawCursor_=value; }
     // Exclude the native cursor from VR pixels without changing Windows mouse visibility.
     void hideNativeCursor(bool value) {
