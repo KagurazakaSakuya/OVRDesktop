@@ -100,6 +100,28 @@ public:
         checkOverlay(vr::VROverlay()->SetOverlayFlag(handle,vr::VROverlayFlags_IgnoreTextureAlpha,true),"Ignore desktop texture alpha");
     }
     ~Overlay(){ if(handle) { vr::VROverlay()->HideOverlay(handle); vr::VROverlay()->ClearOverlayTexture(handle); vr::VROverlay()->DestroyOverlay(handle); } }
+    static void submit(vr::VROverlayHandle_t overlayHandle,const DesktopCapture& capture,const char* operation,bool& useSharedHandle,bool& loggedMode) {
+        if(useSharedHandle && capture.sharedHandle()) {
+            vr::Texture_t shared{capture.sharedHandle(),vr::TextureType_DXGISharedHandle,vr::ColorSpace_Gamma};
+            const auto error=vr::VROverlay()->SetOverlayTexture(overlayHandle,&shared);
+            if(error==vr::VROverlayError_None) {
+                if(!loggedMode) {
+                    std::cout << "Desktop overlay texture: DXGISharedHandle (" << capture.width() << 'x' << capture.height() << ", MipLevels=1)\n";
+                    loggedMode=true;
+                }
+                return;
+            }
+            std::cerr << "DXGISharedHandle overlay submit failed (" << vr::VROverlay()->GetOverlayErrorNameFromEnum(error)
+                << "); falling back to TextureType_DirectX.\n";
+            useSharedHandle=false;
+        }
+        vr::Texture_t direct{capture.texture(),vr::TextureType_DirectX,vr::ColorSpace_Gamma};
+        checkOverlay(vr::VROverlay()->SetOverlayTexture(overlayHandle,&direct),operation);
+        if(!loggedMode) {
+            std::cout << "Desktop overlay texture: DirectX (" << capture.width() << 'x' << capture.height() << ")\n";
+            loggedMode=true;
+        }
+    }
 };
 class Hotkeys {
     std::vector<int> registered_;
@@ -330,7 +352,7 @@ int runOverlay(Settings settings,const std::filesystem::path& root,Administrator
     auto nextStatusClock=previous+std::chrono::seconds(1);
     SYSTEMTIME localTime{}; GetLocalTime(&localTime);
     auto statusSnapshot=desktopStatusState.sample(vr::VRSystem(),localTime,previous);
-    bool captureReady=false,captureAttempted=false,textureSubmitted=false;
+    bool captureReady=false,captureAttempted=false,textureSubmitted=false,useSharedHandle=true,loggedOverlayMode=false;
     uint64_t submittedRevision=0;
     desktop::StickScroll stickScroll;
     auto resetPointer=[&]() {
@@ -357,8 +379,8 @@ int runOverlay(Settings settings,const std::filesystem::path& root,Administrator
                 std::cerr << "Quality adjustment could not be applied; previous quality retained: " << error.what() << '\n';
             }
             if(captureReady && capture.texture()) {
-                vr::Texture_t texture{capture.texture(),vr::TextureType_DirectX,vr::ColorSpace_Gamma};
-                checkOverlay(vr::VROverlay()->SetOverlayTexture(overlay.handle,&texture),"Apply desktop quality");
+
+                Overlay::submit(overlay.handle,capture,"Apply desktop quality",useSharedHandle,loggedOverlayMode);
                 submittedRevision=capture.revision(); textureSubmitted=true;
             }
             nextCapture=Clock::now();
@@ -589,8 +611,8 @@ int runOverlay(Settings settings,const std::filesystem::path& root,Administrator
             nextCapture+=frameInterval;
             if(nextCapture<=now) nextCapture=now+frameInterval;
             if(captureReady && (!textureSubmitted || submittedRevision!=capture.revision())) {
-                vr::Texture_t texture{capture.texture(),vr::TextureType_DirectX,vr::ColorSpace_Gamma};
-                checkOverlay(vr::VROverlay()->SetOverlayTexture(overlay.handle,&texture),"Submit desktop texture");
+
+                Overlay::submit(overlay.handle,capture,"Submit desktop texture",useSharedHandle,loggedOverlayMode);
                 submittedRevision=capture.revision(); textureSubmitted=true;
             }
         }
@@ -1060,6 +1082,7 @@ int wmain(int argc,wchar_t** argv) {
             panelCanvas.draw(false,true,6,2); panel.upload(panelCanvas.rgba()); panel.submit(toolbar.handle());
             panel.submit(keyboard.handle());
             int frames=0,headFrames=0,leftHandFrames=0,rightHandFrames=0,inputFrames=0;
+            bool smokeSharedHandle=true,smokeLoggedMode=false;
             auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
             while(std::chrono::steady_clock::now()<deadline && running) {
                 if(controller.update()) ++inputFrames;
@@ -1067,8 +1090,8 @@ int wmain(int argc,wchar_t** argv) {
                 if(controller.pose(0)) ++leftHandFrames;
                 if(controller.pose(1)) ++rightHandFrames;
                 if(capture.update()) {
-                    vr::Texture_t texture{capture.texture(),vr::TextureType_DirectX,vr::ColorSpace_Gamma};
-                    checkOverlay(vr::VROverlay()->SetOverlayTexture(overlay.handle,&texture),"Smoke: submit hidden desktop texture");
+    
+                    Overlay::submit(overlay.handle,capture,"Smoke: submit hidden desktop texture",smokeSharedHandle,smokeLoggedMode);
                     ++frames;
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(16));

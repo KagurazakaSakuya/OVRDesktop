@@ -1,13 +1,13 @@
 {
-    "tag_name":  "v1.0.2",
-    "name":  "OVR Desktop v1.0.2",
-    "body":  "## What\u0027s New in v1.0.2\n- Fixed OTA auto-updater script launch flags (removed mutually exclusive DETACHED_PROCESS with CREATE_NO_WINDOW so background file replacement executes reliably)\n- Added multi-process wait (including elevated input helper) and update.log diagnostics during OTA installation\n- Includes v1.0.1 GPU mipmap chain fix for distant dimming/blackout",
-    "html_url":  "https://github.com/KagurazakaSakuya/OVRDesktop/releases/tag/v1.0.2",
+    "tag_name":  "v1.0.3",
+    "name":  "OVR Desktop v1.0.3",
+    "body":  "## What\u0027s New in v1.0.3\n- Switched desktop overlay submission from TextureType_DirectX to atomic CopyResource + TextureType_DXGISharedHandle (MipLevels=1) with automatic fallback, bypassing SteamVR\u0027s internal TextureType_DirectX mipmap copy that faded/blacked out distant desktop screens\n- Added overlay texture mode diagnostics logging in OVRDesktop.log",
+    "html_url":  "https://github.com/KagurazakaSakuya/OVRDesktop/releases/tag/v1.0.3",
     "asset_name":  "OVRDesktop-performance-win64.zip",
-    "asset_size":  996170,
-    "asset_sha256":  "7850c920a01487f2d1303e2a05836fb93e39893a39ec094f524536ef02533fcc",
-    "download_url":  "https://github.com/KagurazakaSakuya/OVRDesktop/releases/download/v1.0.2/OVRDesktop-performance-win64.zip",
+    "asset_size":  996848,
+    "asset_sha256":  "7226b5c29c6de8442e27c6aa00025f2af3a581549da381f7736be9167835ae50",
+    "download_url":  "https://github.com/KagurazakaSakuya/OVRDesktop/releases/download/v1.0.3/OVRDesktop-performance-win64.zip",
     "mirror_urls":  [
-                        "https://gh-proxy.com/https://github.com/KagurazakaSakuya/OVRDesktop/releases/download/v1.0.2/OVRDesktop-performance-win64.zip"
+                        "https://gh-proxy.com/https://github.com/KagurazakaSakuya/OVRDesktop/releases/download/v1.0.3/OVRDesktop-performance-win64.zip"
                     ]
 }

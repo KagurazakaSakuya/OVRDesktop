@@ -1,8 +1,8 @@
 #pragma once
 
 namespace desktop::version {
-inline constexpr wchar_t Current[] = L"1.0.2";
-inline constexpr char CurrentUtf8[] = "1.0.2";
+inline constexpr wchar_t Current[] = L"1.0.3";
+inline constexpr char CurrentUtf8[] = "1.0.3";
 inline constexpr wchar_t GitHubOwner[] = L"KagurazakaSakuya";
 inline constexpr wchar_t GitHubRepo[] = L"OVRDesktop";
 inline constexpr wchar_t DefaultReleaseAsset[] = L"OVRDesktop-performance-win64.zip";
