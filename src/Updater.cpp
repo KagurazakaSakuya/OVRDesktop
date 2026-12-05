@@ -309,14 +309,17 @@ bool directoryWritable(const std::filesystem::path& dir) {
 
 bool launchUpdaterScript(const std::filesystem::path& payloadRoot, const std::filesystem::path& installRoot,
     const std::filesystem::path& stagingDir, bool singleExeOnly) {
-    const auto scriptPath = updatesBaseDirectory() / L"apply-update.ps1";
+    const auto baseDir = updatesBaseDirectory();
+    const auto scriptPath = baseDir / L"apply-update.ps1";
+    const auto logPath = baseDir / L"update.log";
     std::error_code ec;
-    std::filesystem::create_directories(scriptPath.parent_path(), ec);
+    std::filesystem::create_directories(baseDir, ec);
 
     const std::wstring pidText = std::to_wstring(GetCurrentProcessId());
     const std::wstring payloadEsc = escapePowerShellSingleQuoted(payloadRoot.wstring());
     const std::wstring targetEsc = escapePowerShellSingleQuoted(installRoot.wstring());
     const std::wstring stagingEsc = escapePowerShellSingleQuoted(stagingDir.wstring());
+    const std::wstring logEsc = escapePowerShellSingleQuoted(logPath.wstring());
 
     std::string scriptUtf8;
     auto appendWide = [&](std::wstring_view w) {
@@ -333,37 +336,49 @@ bool launchUpdaterScript(const std::filesystem::path& payloadRoot, const std::fi
     appendWide(L"$payload = '" + payloadEsc + L"'\r\n");
     appendWide(L"$target = '" + targetEsc + L"'\r\n");
     appendWide(L"$staging = '" + stagingEsc + L"'\r\n");
-    appendWide(L"$deadline = (Get-Date).AddSeconds(20)\r\n");
-    appendWide(L"while ((Get-Date) -lt $deadline) {\r\n");
-    appendWide(L"  if (-not (Get-Process -Id $parentPid -ErrorAction SilentlyContinue)) { break }\r\n");
-    appendWide(L"  Start-Sleep -Milliseconds 150\r\n");
-    appendWide(L"}\r\n");
-    appendWide(L"Start-Sleep -Milliseconds 300\r\n");
-    appendWide(L"function Copy-WithRetry($src, $dst) {\r\n");
-    appendWide(L"  $dir = Split-Path -Parent $dst\r\n");
-    appendWide(L"  if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }\r\n");
-    appendWide(L"  for ($i = 0; $i -lt 30; $i++) {\r\n");
-    appendWide(L"    try { Copy-Item -LiteralPath $src -Destination $dst -Force; return }\r\n");
-    appendWide(L"    catch { Start-Sleep -Milliseconds 250 }\r\n");
+    appendWide(L"$logFile = '" + logEsc + L"'\r\n");
+    appendWide(L"function Write-Log($msg) { try { \"[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $msg\" | Out-File -LiteralPath $logFile -Append -Encoding utf8 } catch {} }\r\n");
+    appendWide(L"try {\r\n");
+    appendWide(L"  Write-Log \"Updater started (parentPid=$parentPid, target=$target)\"\r\n");
+    appendWide(L"  $targetExe = Join-Path $target 'OVRDesktop.exe'\r\n");
+    appendWide(L"  $deadline = (Get-Date).AddSeconds(25)\r\n");
+    appendWide(L"  while ((Get-Date) -lt $deadline) {\r\n");
+    appendWide(L"    $parentAlive = Get-Process -Id $parentPid -ErrorAction SilentlyContinue\r\n");
+    appendWide(L"    $others = @(Get-Process -Name OVRDesktop -ErrorAction SilentlyContinue | Where-Object { try { $_.Path -ieq $targetExe } catch { $false } })\r\n");
+    appendWide(L"    if (-not $parentAlive -and $others.Count -eq 0) { break }\r\n");
+    appendWide(L"    Start-Sleep -Milliseconds 150\r\n");
     appendWide(L"  }\r\n");
-    appendWide(L"  Copy-Item -LiteralPath $src -Destination $dst -Force\r\n");
-    appendWide(L"}\r\n");
+    appendWide(L"  Start-Sleep -Milliseconds 350\r\n");
+    appendWide(L"  function Copy-WithRetry($src, $dst) {\r\n");
+    appendWide(L"    $dir = Split-Path -Parent $dst\r\n");
+    appendWide(L"    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }\r\n");
+    appendWide(L"    for ($i = 0; $i -lt 40; $i++) {\r\n");
+    appendWide(L"      try { Copy-Item -LiteralPath $src -Destination $dst -Force; return }\r\n");
+    appendWide(L"      catch { Start-Sleep -Milliseconds 250 }\r\n");
+    appendWide(L"    }\r\n");
+    appendWide(L"    Copy-Item -LiteralPath $src -Destination $dst -Force\r\n");
+    appendWide(L"  }\r\n");
     if (singleExeOnly) {
-        appendWide(L"Copy-WithRetry $payload (Join-Path $target 'OVRDesktop.exe')\r\n");
+        appendWide(L"  Copy-WithRetry $payload $targetExe\r\n");
     } else {
-        appendWide(L"$files = Get-ChildItem -LiteralPath $payload -File -Recurse\r\n");
-        appendWide(L"foreach ($file in $files) {\r\n");
-        appendWide(L"  $rel = $file.FullName.Substring($payload.Length).TrimStart('\\','/')\r\n");
-        appendWide(L"  $dst = Join-Path $target $rel\r\n");
-        appendWide(L"  if ($rel -ieq 'settings.ini' -and (Test-Path -LiteralPath $dst)) { continue }\r\n");
-        appendWide(L"  Copy-WithRetry $file.FullName $dst\r\n");
-        appendWide(L"}\r\n");
+        appendWide(L"  $files = Get-ChildItem -LiteralPath $payload -File -Recurse\r\n");
+        appendWide(L"  foreach ($file in $files) {\r\n");
+        appendWide(L"    $rel = $file.FullName.Substring($payload.Length).TrimStart('\\','/')\r\n");
+        appendWide(L"    $dst = Join-Path $target $rel\r\n");
+        appendWide(L"    if ($rel -ieq 'settings.ini' -and (Test-Path -LiteralPath $dst)) { continue }\r\n");
+        appendWide(L"    Copy-WithRetry $file.FullName $dst\r\n");
+        appendWide(L"  }\r\n");
     }
-    appendWide(L"$exe = Join-Path $target 'OVRDesktop.exe'\r\n");
-    appendWide(L"if (Test-Path -LiteralPath $exe) {\r\n");
-    appendWide(L"  Start-Process -FilePath $exe -ArgumentList '--desktop' -WorkingDirectory $target\r\n");
+    appendWide(L"  Write-Log \"Files replaced successfully.\"\r\n");
+    appendWide(L"  if (Test-Path -LiteralPath $targetExe) {\r\n");
+    appendWide(L"    Start-Process -FilePath $targetExe -ArgumentList '--desktop' -WorkingDirectory $target\r\n");
+    appendWide(L"    Write-Log \"Relaunched $targetExe\"\r\n");
+    appendWide(L"  }\r\n");
+    appendWide(L"  Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue\r\n");
+    appendWide(L"} catch {\r\n");
+    appendWide(L"  Write-Log \"ERROR: $($_.Exception.Message)\"\r\n");
+    appendWide(L"  exit 1\r\n");
     appendWide(L"}\r\n");
-    appendWide(L"Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue\r\n");
 
     {
         std::ofstream out(scriptPath, std::ios::binary | std::ios::trunc);
@@ -377,14 +392,24 @@ bool launchUpdaterScript(const std::filesystem::path& payloadRoot, const std::fi
     const std::wstring args = L"-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"" +
         scriptPath.wstring() + L"\"";
     if (directoryWritable(installRoot)) {
+        // Never combine CREATE_NO_WINDOW with DETACHED_PROCESS: Windows defines them as
+        // mutually exclusive and powershell.exe exits without executing the script.
         std::wstring cmd = L"powershell.exe " + args;
         STARTUPINFOW startup{};
         startup.cb = sizeof(startup);
+        startup.dwFlags = STARTF_USESHOWWINDOW;
+        startup.wShowWindow = SW_HIDE;
         PROCESS_INFORMATION process{};
-        if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE,
-                CREATE_NO_WINDOW | DETACHED_PROCESS, nullptr, installRoot.c_str(), &startup, &process)) {
-            return false;
+        BOOL created = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE,
+            CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB,
+            nullptr, baseDir.c_str(), &startup, &process);
+        if (!created) {
+            cmd = L"powershell.exe " + args;
+            created = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE,
+                CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
+                nullptr, baseDir.c_str(), &startup, &process);
         }
+        if (!created) return false;
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);
         return true;
@@ -395,7 +420,7 @@ bool launchUpdaterScript(const std::filesystem::path& payloadRoot, const std::fi
     exec.lpVerb = L"runas";
     exec.lpFile = L"powershell.exe";
     exec.lpParameters = args.c_str();
-    exec.lpDirectory = installRoot.c_str();
+    exec.lpDirectory = baseDir.c_str();
     exec.nShow = SW_HIDE;
     return ShellExecuteExW(&exec) != FALSE;
 }
