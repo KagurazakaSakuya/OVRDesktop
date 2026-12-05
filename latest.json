@@ -1,13 +1,13 @@
 {
-    "tag_name":  "v1.0.0",
-    "name":  "OVR Desktop v1.0.0",
-    "body":  "## What\u0027s New\n- Fixed SteamVR desktop overlay semi-transparency on Pico 4 Ultra (unified RGBA8 output target, explicit opaque D3D11 blend/depth state, and VROverlayFlags_IgnoreTextureAlpha)\n- Added GitHub OTA auto-update UI with rate-limit-free multi-source checks, mirror download fallback, and SHA-256 verification",
-    "html_url":  "https://github.com/KagurazakaSakuya/OVRDesktop/releases/tag/v1.0.0",
+    "tag_name":  "v1.0.1",
+    "name":  "OVR Desktop v1.0.1",
+    "body":  "## What\u0027s New in v1.0.1\n- Fixed desktop overlay fading dark/black (or semi-transparent) at medium/far distance by generating a complete D3D11 mipmap chain (MipLevels=0 + GenerateMips) for both desktop capture and UI panel shared textures\n- Improved distant text clarity and anti-aliasing across SteamVR overlays",
+    "html_url":  "https://github.com/KagurazakaSakuya/OVRDesktop/releases/tag/v1.0.1",
     "asset_name":  "OVRDesktop-performance-win64.zip",
-    "asset_size":  995943,
-    "asset_sha256":  "0818c3e6e451a77764afbcdda4242c4da75ad98b9c80d3cbaf6e6bf9b279299a",
-    "download_url":  "https://github.com/KagurazakaSakuya/OVRDesktop/releases/download/v1.0.0/OVRDesktop-performance-win64.zip",
+    "asset_size":  995594,
+    "asset_sha256":  "dbe06e54dbda2717aa7dc1b7cc7dbccb349ae05b9c08bf6c06b419cc6033de74",
+    "download_url":  "https://github.com/KagurazakaSakuya/OVRDesktop/releases/download/v1.0.1/OVRDesktop-performance-win64.zip",
     "mirror_urls":  [
-                        "https://gh-proxy.com/https://github.com/KagurazakaSakuya/OVRDesktop/releases/download/v1.0.0/OVRDesktop-performance-win64.zip"
+                        "https://gh-proxy.com/https://github.com/KagurazakaSakuya/OVRDesktop/releases/download/v1.0.1/OVRDesktop-performance-win64.zip"
                     ]
 }

@@ -26,7 +26,7 @@ class DesktopCapture {
     ComPtr<IDXGIOutputDuplication> duplication_;
     std::unique_ptr<CursorlessCapture> cursorless_;
     ComPtr<ID3D11Texture2D> source_, target_;
-    ComPtr<ID3D11ShaderResourceView> sourceView_;
+    ComPtr<ID3D11ShaderResourceView> sourceView_, targetSrv_;
     ComPtr<ID3D11RenderTargetView> targetView_;
     ComPtr<ID3D11VertexShader> vertex_;
     ComPtr<ID3D11PixelShader> pixel_;

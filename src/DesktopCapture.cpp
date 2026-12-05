@@ -89,7 +89,7 @@ void DesktopCapture::initializeTextures(const D3D11_TEXTURE2D_DESC& sourceDesc,b
     // Metadata and the shared panel device exist while the desktop is hidden.
     // Allocate capture-specific GPU state only when a frame is available.
     if(!rasterizer_) initializePipeline();
-    sourceView_.Reset(); source_.Reset(); targetView_.Reset(); target_.Reset();
+    sourceView_.Reset(); source_.Reset(); targetSrv_.Reset(); targetView_.Reset(); target_.Reset();
     sourceBytes_=std::uint64_t(sourceDesc.Width)*sourceDesc.Height*4;
     D3D11_TEXTURE2D_DESC tex{};
     tex.Width=sourceDesc.Width; tex.Height=sourceDesc.Height; tex.MipLevels=1; tex.ArraySize=1;
@@ -106,13 +106,34 @@ void DesktopCapture::initializeTarget() {
     Settings rendering; rendering.scale=scale_; rendering.resolutionHeight=resolutionHeight_;
     auto size=rendering.renderSize(rect.width,rect.height);
     D3D11_TEXTURE2D_DESC tex{};
-    tex.MipLevels=1; tex.ArraySize=1; tex.SampleDesc.Count=1; tex.Usage=D3D11_USAGE_DEFAULT;
+    tex.MipLevels=0; tex.ArraySize=1; tex.SampleDesc.Count=1; tex.Usage=D3D11_USAGE_DEFAULT;
     tex.Width=UINT(size.x); tex.Height=UINT(size.y); tex.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
-    tex.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE; tex.MiscFlags=D3D11_RESOURCE_MISC_SHARED;
-    ComPtr<ID3D11Texture2D> nextTarget; ComPtr<ID3D11RenderTargetView> nextView;
-    check(device_->CreateTexture2D(&tex,nullptr,&nextTarget),"Create overlay texture");
-    check(device_->CreateRenderTargetView(nextTarget.Get(),nullptr,&nextView),"Create overlay target view");
-    target_=std::move(nextTarget); targetView_=std::move(nextView); targetWidth_=tex.Width; targetHeight_=tex.Height;
+    tex.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
+    tex.MiscFlags=D3D11_RESOURCE_MISC_SHARED|D3D11_RESOURCE_MISC_GENERATE_MIPS;
+    ComPtr<ID3D11Texture2D> nextTarget; ComPtr<ID3D11RenderTargetView> nextView; ComPtr<ID3D11ShaderResourceView> nextSrv;
+    HRESULT hr=device_->CreateTexture2D(&tex,nullptr,&nextTarget);
+    if(FAILED(hr)) {
+        // Fallback for drivers that disallow shared mipmapped textures.
+        tex.MipLevels=1;
+        tex.MiscFlags=D3D11_RESOURCE_MISC_SHARED;
+        check(device_->CreateTexture2D(&tex,nullptr,&nextTarget),"Create overlay texture");
+    }
+    D3D11_TEXTURE2D_DESC actualDesc{}; nextTarget->GetDesc(&actualDesc);
+    D3D11_RENDER_TARGET_VIEW_DESC rtvDesc{};
+    rtvDesc.Format=actualDesc.Format;
+    rtvDesc.ViewDimension=D3D11_RTV_DIMENSION_TEXTURE2D;
+    rtvDesc.Texture2D.MipSlice=0;
+    check(device_->CreateRenderTargetView(nextTarget.Get(),&rtvDesc,&nextView),"Create overlay target view");
+    if(actualDesc.MipLevels>1 && (actualDesc.MiscFlags&D3D11_RESOURCE_MISC_GENERATE_MIPS)) {
+        D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+        srvDesc.Format=actualDesc.Format;
+        srvDesc.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D;
+        srvDesc.Texture2D.MostDetailedMip=0;
+        srvDesc.Texture2D.MipLevels=UINT(-1);
+        check(device_->CreateShaderResourceView(nextTarget.Get(),&srvDesc,&nextSrv),"Create overlay mipmap view");
+    }
+    target_=std::move(nextTarget); targetView_=std::move(nextView); targetSrv_=std::move(nextSrv);
+    targetWidth_=actualDesc.Width; targetHeight_=actualDesc.Height;
 }
 
 void DesktopCapture::configureRendering(const Settings& settings) {
@@ -131,7 +152,7 @@ void DesktopCapture::resetDuplication() {
     cursorless_.reset(); duplication_.Reset(); frameState_.invalidate();
     // render() unbinds both views and flushes its work. OpenVR owns its submitted
     // reference until ClearOverlayTexture; callers hide/clear it before reuse.
-    sourceView_.Reset(); source_.Reset(); targetView_.Reset(); target_.Reset();
+    sourceView_.Reset(); source_.Reset(); targetSrv_.Reset(); targetView_.Reset(); target_.Reset();
     sourceBytes_=0; targetWidth_=targetHeight_=0;
 }
 
@@ -259,7 +280,10 @@ void DesktopCapture::render(const desktop::CaptureMarker& marker) {
     context_->PSSetShaderResources(0,1,&view); context_->PSSetSamplers(0,1,&sampler); context_->PSSetConstantBuffers(0,1,&constants);
     context_->Draw(3,0);
     ID3D11ShaderResourceView* nullView=nullptr; context_->PSSetShaderResources(0,1,&nullView);
-    context_->OMSetRenderTargets(0,nullptr,nullptr); context_->Flush();
+    context_->OMSetRenderTargets(0,nullptr,nullptr);
+    // Populate all mipmap levels before SteamVR samples the overlay at distance.
+    if(targetSrv_) context_->GenerateMips(targetSrv_.Get());
+    context_->Flush();
     frameState_.rendered(marker); ++statistics_.rendered;
 }
 
@@ -292,7 +316,7 @@ CaptureVerification DesktopCapture::verifyPipeline(int adapterIndex) {
     // the reference draw can never repair the optimized pipeline's cached pixels.
     DesktopCapture optimized(adapterIndex),legacy(adapterIndex);
     if(optimized.vertex_ || optimized.pixel_ || optimized.sampler_ || optimized.constants_ || optimized.rasterizer_
-        || optimized.blend_ || optimized.depthStencil_ || optimized.source_ || optimized.target_)
+        || optimized.blend_ || optimized.depthStencil_ || optimized.source_ || optimized.target_ || optimized.targetSrv_)
         throw std::runtime_error("Hidden capture allocated its rendering pipeline before the first frame");
     CaptureVerification result;
     D3D11_TEXTURE2D_DESC input{};
@@ -381,7 +405,7 @@ CaptureVerification DesktopCapture::verifyPipeline(int adapterIndex) {
         optimized.configureRendering(quality);
         if(optimized.revision()!=revisionBefore+1) throw std::runtime_error("Unchanged quality recreated the target");
         optimized.resetDuplication(); legacy.resetDuplication();
-        if(optimized.texture() || optimized.source_ || optimized.sourceView_ || optimized.targetView_
+        if(optimized.texture() || optimized.source_ || optimized.sourceView_ || optimized.targetView_ || optimized.targetSrv_
             || optimized.width()!=0 || optimized.height()!=0)
             throw std::runtime_error("Hidden capture retained its desktop textures");
         // Contents can change while duplication is unavailable. A pointer-only
@@ -451,6 +475,21 @@ CaptureVerification DesktopCapture::verifyPipeline(int adapterIndex) {
             throw std::runtime_error("Shared D3D11 blend state polluted rendered desktop pixels");
         for(size_t i=3;i<recovered.size();i+=4)
             if(recovered[i]!=255) throw std::runtime_error("Shared D3D11 blend state leaked translucent desktop alpha");
+        // Verify lower mip levels are populated (non-black and opaque) so distant VR views do not fade to black.
+        D3D11_TEXTURE2D_DESC mipDesc{}; optimized.target_->GetDesc(&mipDesc);
+        if(mipDesc.MipLevels>1) {
+            D3D11_TEXTURE2D_DESC stgDesc=mipDesc;
+            stgDesc.Usage=D3D11_USAGE_STAGING; stgDesc.BindFlags=0; stgDesc.MiscFlags=0; stgDesc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+            ComPtr<ID3D11Texture2D> mipStaging;
+            check(optimized.device_->CreateTexture2D(&stgDesc,nullptr,&mipStaging),"Create mipmap readback texture");
+            optimized.context_->CopyResource(mipStaging.Get(),optimized.target_.Get());
+            D3D11_MAPPED_SUBRESOURCE mipMap{};
+            check(optimized.context_->Map(mipStaging.Get(),1,D3D11_MAP_READ,0,&mipMap),"Map mip 1 readback");
+            const auto* p=static_cast<const unsigned char*>(mipMap.pData);
+            const bool mipOk=(p[0]>100 && p[1]>100 && p[2]>100 && p[3]==255);
+            optimized.context_->Unmap(mipStaging.Get(),1);
+            if(!mipOk) throw std::runtime_error("Overlay mipmap level 1 was unpopulated or translucent");
+        }
         ++result.comparisons; result.pixels+=recovered.size()/4;
     }
     ++result.comparisons; result.pixels+=std::uint64_t(input.Width)*input.Height;
